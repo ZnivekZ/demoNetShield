@@ -149,6 +149,80 @@ class ChatAPI(IsolatedAsyncioTestCase):
     async def read(self):
         return (await self.client.get(self.path)).json()
 
+    async def test_change_remove_and_review_shared_ratings(self):
+        self.llm.side_effect = [answer("Primera respuesta"), answer("Segunda respuesta")]
+        first = await self.send()
+        second = await self.send()
+        first_url = f"{self.path}/turns/{first}/rating"
+        second_url = f"{self.path}/turns/{second}/rating"
+        self.assertIsNone((await self.read())[0]["rating"])
+        await self.client.put(first_url, json={"rating": "down"})
+        await self.client.put(second_url, json={"rating": "up"})
+        self.assertEqual((await self.client.get("ratings?rating=down")).json()["items"][0]["id"], first)
+        await self.client.put(first_url, json={"rating": "up"})
+        await self.client.put(first_url, json={"rating": "up"})
+        self.assertEqual((await self.client.get("ratings?rating=down")).json()["items"], [])
+        votes = (await self.client.get("ratings?rating=up")).json()["items"]
+        self.assertEqual([v["id"] for v in votes], [second, first])
+        await self.client.put(first_url, json={"rating": None})
+        self.assertEqual([t["rating"] for t in await self.read()], [None, "up"])
+        self.assertEqual((await self.client.put(second_url, json={"rating": "other"})).status_code, 422)
+        self.owner.id = 2
+        self.assertIn(int(self.path.split('/')[-1]), [chat['id'] for chat in (await self.client.get('chats')).json()])
+        self.assertEqual(len((await self.client.get("ratings?rating=up")).json()["items"]), 1)
+        self.assertEqual((await self.client.put(second_url, json={"rating": None})).status_code, 200)
+        # A second user cannot remove the first user's vote.
+        self.assertEqual(len((await self.client.get("ratings?rating=up")).json()["items"]), 1)
+
+    async def test_audio_is_forwarded_as_spanish_transcription_without_creating_a_turn(self):
+        self.settings.groq_api_key = "fake-key"
+        audio = bytes.fromhex("1a45dfa3") + b"synthetic browser clip"
+        headers = {"Content-Type": "audio/webm;codecs=opus"}
+        responses = [httpx.Response(200, json={"text": "  Pregunta de prueba  "}),
+                     httpx.Response(429, headers={"Retry-After": "15"})]
+        requests = []
+
+        def groq(request):
+            requests.append(request)
+            return responses.pop(0)
+
+        # Keep the app client intact while routing provider traffic to an in-memory transport.
+        client_class = httpx.AsyncClient
+        with patch("services.fibot_dictation.httpx.AsyncClient",
+                   side_effect=lambda **kwargs: client_class(transport=httpx.MockTransport(groq), **kwargs)):
+            ok = await self.client.post("transcriptions", headers=headers, content=audio)
+            self.assertEqual(ok.json(), {"text": "Pregunta de prueba"})
+            self.assertEqual(requests[0].url.path, "/openai/v1/audio/transcriptions")
+            self.assertEqual(requests[0].headers["authorization"], "Bearer fake-key")
+            for field in (audio, b"whisper-large-v3", b'name="language"\r\n\r\nes'):
+                self.assertIn(field, requests[0].content)
+            limited = await self.client.post("transcriptions", headers=headers, content=audio)
+            self.assertEqual(limited.status_code, 429)
+            self.assertEqual(limited.headers["retry-after"], "15")
+            for invalid, status in [(b"", 422), (b"bad header", 422), (audio * 65536, 413)]:
+                rejected = await self.client.post("transcriptions", headers=headers, content=invalid)
+                self.assertEqual(rejected.status_code, status)
+            self.assertEqual(len(requests), 2)
+        self.assertEqual(await self.read(), [])
+        self.llm.assert_not_awaited()
+
+    async def test_feedback_reason_review_and_export_preserve_original_evidence(self):
+        self.llm.return_value = answer("Respuesta observada")
+        turn = await self.send()
+        path = f"{self.path}/turns/{turn}/rating"
+        response = await self.client.put(path, json={'rating': 'down', 'reason': 'falto_informacion', 'comment': 'Faltó explicar la cobertura.'})
+        self.assertEqual(response.status_code, 200)
+        self.owner.id = 2
+        vote = (await self.client.get('ratings?rating=down')).json()['items'][0]
+        self.assertEqual(vote['reason'], 'falto_informacion')
+        self.assertEqual(vote['user_id'], 1)
+        path = f"ratings/{vote['feedback_id']}"
+        self.assertEqual((await self.client.put(path + '/review', json={'status': 'revisado', 'note': 'Agregar cobertura'})).status_code, 200)
+        exported = (await self.client.get(path + '/evaluation')).json()
+        self.assertEqual(exported['observed_answer'], 'Respuesta observada')
+        self.assertTrue(exported['review_required'])
+        self.assertEqual(exported['feedback'], 'Faltó explicar la cobertura.')
+
     async def test_two_queries_followup_and_reopened_evidence(self):
         query = {"source": "archives", "status": "404", "group": "ip", "period": "ayer"}
         alerts = {"source": "alerts", "ips": [IP], "group": "rule", "period": "ayer"}
@@ -179,6 +253,10 @@ class ChatAPI(IsolatedAsyncioTestCase):
         base = self.path + f"/turns/{turn_id}"
         trace = (await self.client.get(base + "/trace")).json()
         self.assertEqual(sum(s["label"] == "Consulta a Wazuh" for s in trace), 2)
+        for saved in turns[0]["results"]:
+            query_id = saved["query_id"]
+            self.assertEqual(sum(s["data"].get("query_id") == query_id and s["label"] == "Consulta a Wazuh" for s in trace), 1)
+            self.assertEqual(sum(s["data"].get("query_id") == query_id and s["label"] == "Respuesta de Wazuh" for s in trace), 1)
         copy = next(s["data"]["devtools"] for s in trace if "devtools" in s["data"])
         self.assertEqual(json.loads(copy.split("\n", 1)[1]), first)
         self.assertNotIn("secret-test", str(trace) + str(turns) + str(self.llm.await_args_list))
@@ -204,10 +282,12 @@ class ChatAPI(IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post(url)).status_code, 202)
         self.assertEqual((await self.read())[-1]["results"][0]["rows"][0]["cantidad"], 8)
         self.owner.id = 2
+        self.index.side_effect = None
+        self.index.return_value = search_response(buckets=[])
         for path in (self.path, base + "/trace", base + "/results/0/evidence/0", base + "/results/0/coverage"):
-            self.assertEqual((await self.client.get(path)).status_code, 404)
-        self.assertEqual((await self.client.post(url)).status_code, 404)
-        self.assertEqual((await self.client.get("views")).json(), [])
+            self.assertEqual((await self.client.get(path)).status_code, 200)
+        self.assertEqual((await self.client.post(url)).status_code, 202)
+        self.assertEqual(len((await self.client.get("views")).json()), 1)
 
     async def test_empty_index_and_unavailable_source_are_distinct(self):
         self.index.side_effect = [search_response(), httpx.ReadTimeout("timeout")]
@@ -266,9 +346,9 @@ class ChatAPI(IsolatedAsyncioTestCase):
         primary, backup = "openai/gpt-oss-120b", "openai/gpt-oss-20b"
         self.assertEqual([payload["model"] for payload in payloads], [primary, primary, backup, backup, primary])
         self.assertEqual(payloads[1]["messages"], payloads[2]["messages"])
-        self.assertEqual(payloads[3]["tool_choice"], "none")
+        self.assertEqual(payloads[3]["tool_choice"], "auto")  # failed transports do not consume reasoning rounds
         trace = (await self.client.get(self.path + f"/turns/{turn_id}/trace")).json()
-        self.assertIn({"desde": primary, "model": backup}, [step["data"] for step in trace if step["label"] == "Respaldo de Groq"])
+        self.assertIn({"desde": primary, "model": backup, "provider": "groq"}, [step["data"] for step in trace if step["label"] == "Respaldo de Groq"])
 
     async def test_primary_local_quota_switches_before_waiting(self):
         self.llm.side_effect = [fibot.GroqLocalQuotaWait("Sin cuota local"), answer("Respuesta de respaldo.")]

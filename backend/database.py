@@ -91,6 +91,15 @@ async def init_db() -> None:
         def _migrate(sync_conn):
             from sqlalchemy import inspect, text
             inspector = inspect(sync_conn)
+            if "rating" not in {c["name"] for c in inspector.get_columns("fibot_turns")}:
+                sync_conn.execute(text("ALTER TABLE fibot_turns ADD COLUMN rating VARCHAR(4)"))
+            # Legacy votes belonged to the chat owner. Preserve the old column as
+            # historical data, but serve votes from the per-user table after migration.
+            if "fibot_legacy_ratings_migrated" not in inspector.get_table_names():
+                sync_conn.execute(text("INSERT INTO fibot_feedback (turn_id,user_id,rating,reason,comment,review_status,review_note,updated) "
+                    "SELECT t.id,c.owner_id,t.rating,NULL,'','pendiente','',t.created FROM fibot_turns t JOIN fibot_chats c ON c.id=t.chat_id "
+                    "WHERE t.rating IN ('up','down') AND NOT EXISTS (SELECT 1 FROM fibot_feedback f WHERE f.turn_id=t.id AND f.user_id=c.owner_id)"))
+                sync_conn.execute(text("CREATE TABLE fibot_legacy_ratings_migrated (version INTEGER PRIMARY KEY)"))
             if "action_logs" in inspector.get_table_names():
                 columns = [c["name"] for c in inspector.get_columns("action_logs")]
                 if "severity" not in columns:

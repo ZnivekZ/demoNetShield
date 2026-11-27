@@ -3,17 +3,33 @@
 # Orquestación: backend (FastAPI) + frontend (Nginx)
 #
 # PRODUCCIÓN:
-#   docker compose up --build -d
+#   docker compose --env-file backend/.env --profile prod up --build -d
 #
 # DESARROLLO (hot-reload, mounts en código fuente):
-#   docker compose --profile dev up
+#   docker compose --env-file backend/.env --profile dev up
 #
 # REQUISITO PREVIO:
 #   cp backend/.env.example backend/.env
-#   # Editar backend/.env — mínimo: JWT_SECRET_KEY y MOCK_ALL=true
+#   # Editar backend/.env — JWT_SECRET_KEY, RAG_POSTGRES_PASSWORD y MOCK_ALL=true para pruebas
 # =============================================================================
 
 services:
+
+  rag-postgres:
+    profiles: ["prod", "dev"]
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: netshield_rag
+      POSTGRES_USER: netshield_rag
+      POSTGRES_PASSWORD: ${RAG_POSTGRES_PASSWORD:?Definí RAG_POSTGRES_PASSWORD en backend/.env y usá --env-file backend/.env}
+    volumes:
+      - netshield-rag:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netshield_rag -d netshield_rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
 
   # ── Backend — FastAPI + Uvicorn ─────────────────────────────────────────────
   backend:
@@ -35,6 +51,12 @@ services:
       - CORS_ORIGINS=["http://localhost","http://localhost:80"]
       # Le indicamos a SQLite la ruta del archivo dentro de la carpeta persistente:
       - DATABASE_URL=sqlite+aiosqlite:////app/data/db/netshield.db
+      - RAG_ENABLED=${RAG_ENABLED:-true}
+      - RAG_DATABASE_URL=postgresql+asyncpg://netshield_rag:${RAG_POSTGRES_PASSWORD}@rag-postgres:5432/netshield_rag
+
+    depends_on:
+      rag-postgres:
+        condition: service_healthy
 
     volumes:
       # Persistencia de la base de datos SQLite entre reinicios/actualizaciones
@@ -106,6 +128,12 @@ services:
       - APP_ENV=development
       - CORS_ORIGINS=["http://localhost:5173","http://localhost:3000","http://localhost:80"]
       - DATABASE_URL=sqlite+aiosqlite:////app/data/db/netshield.db
+      - RAG_ENABLED=${RAG_ENABLED:-true}
+      - RAG_DATABASE_URL=postgresql+asyncpg://netshield_rag:${RAG_POSTGRES_PASSWORD}@rag-postgres:5432/netshield_rag
+
+    depends_on:
+      rag-postgres:
+        condition: service_healthy
 
     volumes:
       # Mount del código fuente para hot-reload de Uvicorn
@@ -161,6 +189,8 @@ services:
 
 # ── Volúmenes persistentes ──────────────────────────────────────────────────
 volumes:
+  netshield-rag:
+    driver: local
   # Base de datos SQLite — persiste entre docker compose down / up
   netshield-db:
     driver: local

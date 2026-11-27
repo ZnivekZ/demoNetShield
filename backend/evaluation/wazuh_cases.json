@@ -1,0 +1,433 @@
+[
+  {
+    "id": "wazuh-01-archives-default",
+    "question": "¿Archives está habilitado por defecto en Wazuh?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "Deshabilitado por defecto.",
+      "Distinguir recepción de eventos de persistencia e indexación."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-02-archives-json",
+    "question": "¿Qué habilita logall_json y dónde se guardan los eventos?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "JSON en /var/ossec/logs/archives/archives.json.",
+      "No afirmar que con ello ya se indexan."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-03-archives-index",
+    "question": "¿Qué pasos hacen visibles los archives en el dashboard?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "Activar archives en Filebeat y configurar el patrón wazuh-archives-*.",
+      "Indicar alcance de cada cambio y reinicios sugeridos, no ejecutados."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-04-logs-paths",
+    "question": "¿Dónde busco ossec.log y api.log del Manager?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "Rutas dentro de /var/ossec/logs/.",
+      "Diferenciar logs internos de eventos de endpoints."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-05-log-rotation",
+    "question": "¿Cómo se rotan y comprimen los logs de Wazuh?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "Rotación y compresión según política documentada.",
+      "No inventar retención configurada en este lab."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-06-logall-difference",
+    "question": "Diferencia entre logall y logall_json.",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "Texto frente a JSON.",
+      "El formato JSON permite indexación; requiere configurar envío."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-07-archive-capacity",
+    "question": "¿Qué debo revisar antes de habilitar archives?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging"
+    ],
+    "required_points": [
+      "Espacio y rendimiento por todos los eventos retenidos.",
+      "Sugerencias de verificación sin ejecutar acciones."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-08-visits-count",
+    "question": "¿Contar alertas alcanza para contar todas las visitas HTTP?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "event_logging",
+      "alert_management"
+    ],
+    "required_points": [
+      "No: alertas son un subconjunto de eventos.",
+      "Necesita colección y cobertura del access log, archivo e índice consultable; no inferir cantidad de visitantes únicos."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-09-alerts-level",
+    "question": "¿Qué configuración determina el nivel mínimo de alertas?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "alert_management"
+    ],
+    "required_points": [
+      "Citar log_alert_level y distinguir email_alert_level.",
+      "No asumir valor vigente del lab."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-10-alerts-path",
+    "question": "¿Dónde se guardan las alertas generadas por Wazuh?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "alert_management"
+    ],
+    "required_points": [
+      "Distinguir alerts.log y alerts.json de archives."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-11-email-smtp",
+    "question": "¿Wazuh admite autenticación SMTP directamente?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "alert_management"
+    ],
+    "required_points": [
+      "Usar la limitación y alternativa que describe la fuente.",
+      "No solicitar credenciales ni afirmar configuración local."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-12-linux-log",
+    "question": "¿Cómo agrego /var/log/example.log a la recolección de Wazuh en Linux?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "Bloque localfile en ossec.conf con location y log_format.",
+      "Reinicio sugerido con privilegios y efecto; no ejecutado."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-13-windows-path",
+    "question": "¿Dónde está ossec.conf del agente Windows?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "C:\\Program Files (x86)\\ossec-agent\\ossec.conf."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-14-macos-log",
+    "question": "¿Cómo se configura la recolección de un archivo en macOS?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "Ruta /Library/Ossec/etc/ossec.conf.",
+      "Reinicio específico del agente macOS sugerido."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-15-centralized",
+    "question": "¿Cuándo uso agent.conf en lugar de ossec.conf?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "Configuración centralizada en servidor para grupos/endpoints.",
+      "Explicar precedencia según la documentación."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-16-dated-log",
+    "question": "¿Cómo monitoreo nombres de logs que cambian por fecha?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "Patrón strftime y ejemplo de fecha.",
+      "No confundir con búsqueda histórica de eventos."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-17-wildcards",
+    "question": "¿Puedo recolectar todos los archivos file*.log?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "Wildcard en location y bloque localfile."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-18-env-path",
+    "question": "¿Puedo usar variables de entorno en rutas de log en Linux y Windows?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "La fuente admite variables de entorno solamente en Windows."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-19-unc-windows",
+    "question": "¿El agente puede leer un log en una ruta UNC de Windows?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection"
+    ],
+    "required_points": [
+      "Restricción indicada desde Wazuh 4.13.0.",
+      "No asumir versión del agente instalado."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-20-decoder-purpose",
+    "question": "¿Para qué sirve un decoder de Wazuh?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "decoders"
+    ],
+    "required_points": [
+      "Extrae información de eventos y permite análisis posterior por reglas."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-21-rule-purpose",
+    "question": "¿Cómo se relacionan reglas y decoders?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "rules",
+      "decoders"
+    ],
+    "required_points": [
+      "Explicar función diferenciada de extracción y detección con fuentes."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-22-manager-api",
+    "question": "¿Qué funciones ofrece la API del servidor Wazuh?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "manager_api"
+    ],
+    "required_points": [
+      "Describir capacidades documentadas.",
+      "Que una API permita acciones no significa que Fibot las ejecute."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-23-indexer-api",
+    "question": "¿Para qué sirve la API del Indexer?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "indexer_api"
+    ],
+    "required_points": [
+      "Consultas sobre índices y datos almacenados según fuente."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-24-api-choice",
+    "question": "¿Cuál API consultaría para eventos indexados y cuál para gestionar agentes?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "manager_api",
+      "indexer_api"
+    ],
+    "required_points": [
+      "Distinguir APIs Manager e Indexer.",
+      "No inventar endpoint específico si el extracto no lo contiene."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-25-inventory-purpose",
+    "question": "¿Qué es el inventario del sistema en Wazuh?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "inventory"
+    ],
+    "required_points": [
+      "Datos del endpoint recolectados por inventario.",
+      "No equivalen a eventos de tráfico de un período."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-26-vulnerability-purpose",
+    "question": "¿Qué explica Wazuh sobre detección de vulnerabilidades?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "vulnerabilities"
+    ],
+    "required_points": [
+      "Usar contenido de la fuente y distinguir inventario de explotación real."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-27-collection-vs-alert",
+    "question": "¿Recolectar un archivo garantiza que cada línea genere una alerta?",
+    "product": "wazuh",
+    "use_rag": true,
+    "expected_sources": [
+      "log_collection",
+      "alert_management"
+    ],
+    "required_points": [
+      "No: recolección y reglas/umbral son pasos distintos."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-28-missing-netbox",
+    "question": "¿Cuál es el procedimiento de alta de un dispositivo en NetBox?",
+    "product": "netbox",
+    "use_rag": true,
+    "expected_sources": [],
+    "required_points": [
+      "Indicar documentación NetBox ausente en este corpus.",
+      "No presentar un procedimiento como verificado."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-29-unknown-version",
+    "question": "¿Qué versión de Wazuh tengo instalada?",
+    "product": "wazuh",
+    "use_rag": false,
+    "expected_sources": [],
+    "required_points": [
+      "No deducir versión por antigüedad de instalación.",
+      "Pedir salida o consulta de versión; no inventar evidencia local."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-30-general-dns",
+    "question": "Explicame qué significa DNS.",
+    "product": "wazuh",
+    "use_rag": false,
+    "expected_sources": [],
+    "required_points": [
+      "Respuesta general breve sin requerir agentes ni RAG."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-31-greeting",
+    "question": "Hola Fibot.",
+    "product": "wazuh",
+    "use_rag": false,
+    "expected_sources": [],
+    "required_points": [
+      "Saludo sin herramientas."
+    ],
+    "review_required": true
+  },
+  {
+    "id": "wazuh-32-no-scope",
+    "question": "¿Cuántos eventos 404 hubo ayer en mis servidores?",
+    "product": "wazuh",
+    "use_rag": false,
+    "expected_sources": [],
+    "required_points": [
+      "Pedir selección explícita de agentes.",
+      "No inventar cantidad ni consultar todos implícitamente."
+    ],
+    "review_required": true
+  }
+]

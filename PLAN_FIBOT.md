@@ -1,5 +1,7 @@
 # Plan de implementación de Fibot
 
+La ampliación acordada al 26 de noviembre de 2026 está en [Plan de implementación del RAG de Fibot](PLAN_FIBOT_RAG.md). Ese plan define consultas generales sin agentes, historial y feedback compartidos entre usuarios autenticados, PostgreSQL solo para RAG, capa gratuita y selección de modelos. La consola queda limitada a comandos sugeridos. Las referencias siguientes a privacidad por propietario y prioridad fija de modelos describen el piloto anterior, no los requisitos de la ampliación.
+
 Fibot será un ítem del menú de NetShield que abrirá el chat de investigación. El técnico elegirá agentes, preguntará en castellano y podrá revisar la evidencia y el recorrido de cada consulta. El chat de uso operativo consultará el lab real. Si una fuente está desconectada, indicará su estado. Los datos y servicios simulados se usarán exclusivamente en las pruebas automáticas de desarrollo.
 
 ## Estado del piloto al 18 de noviembre de 2026
@@ -71,6 +73,23 @@ Las cantidades estimadas de instalaciones y Hosts no determinan la interfaz. El 
 | Cambio de alcance y de período | Dos instalaciones simuladas pueden tener un `proxy-host-7`. No mezclar sus conteos. Si un agente solo tiene inventario, sigue disponible para preguntas de paquetes o CVE. Un intervalo sin cobertura queda señalado en el gráfico. |
 | Reabrir chat, cuotas y fallos | Recuperar filas y alcance originales. Simular 429, timeout del Indexer, respuesta parcial y fin del presupuesto. Mostrar los pasos completados y comprobar que otro usuario no accede al chat ni a sus trazas. |
 | Enriquecimiento y acciones | Sobre un ranking fijo con IP públicas y privadas, mantener el orden aunque falle AbuseIPDB. Para «poné esas IP en la lista» mostrar la selección exacta, existentes y efecto previsto. La confirmación explícita por un usuario autorizado será una operación separada y auditable, idempotente al reintentar. |
+
+## Dictado y valoración de respuestas
+
+- [x] **Dictado por voz.** En Fibot, «Dictar» graba hasta 60 segundos. Al detener la grabación o alcanzar ese límite, el backend autenticado envía el clip a Groq con `whisper-large-v3` en español. El técnico puede editar el borrador antes de pulsar «Enviar pregunta». Para usar el micrófono se necesita HTTPS o localhost. La clave es la misma `GROQ_API_KEY` del backend.
+- [x] **Valoración por respuesta.** El propietario del chat puede marcar cada respuesta terminada con 👍 o 👎, cambiar el voto o retirarlo pulsando otra vez la opción seleccionada. La valoración se conserva al reabrir la conversación.
+- [x] **Revisión.** «Mis respuestas valoradas» filtra por valoración y abre el turno seleccionado con su pregunta, evidencia y traza. Los casos con 👎 se pueden usar para reproducir errores y los casos con 👍 como referencia al ajustar el chat.
+- [ ] **Motivo del 👎 para la etapa RAG.** Al valorar negativamente una respuesta, permitir elegir «fuente equivocada», «dato incorrecto» o «faltó información», y añadir un comentario opcional. Guardar el motivo junto al turno y las fuentes recuperadas para revisar fallas y convertir casos reales en preguntas de evaluación. El voto no modifica automáticamente los embeddings ni reentrena el modelo.
+- [ ] **Aceptación en el lab.** Desde la URL HTTPS habitual, dictar una pregunta con el micrófono del operador, revisar la transcripción real de Groq, corregir un identificador y enviar la pregunta a los agentes seleccionados.
+
+## Pendiente de comandos sugeridos y seguimiento desde el chat
+
+Alcance actualizado al 26 de noviembre de 2026: Fibot solo sugiere comandos. La propuesta de ejecutores de consola y nuevas herramientas de diagnóstico remoto queda fuera de esta implementación.
+
+- [ ] **Plan de verificación documentado.** Proponer comandos sobre DNS, conectividad, servicios o configuración cuando haya fuentes suficientes, indicando objetivo, equipo de destino, requisitos y parámetros que debe completar el usuario.
+- [ ] **Efecto y resultado esperado.** Explicar si el comando consulta o modifica estado, qué salida se espera y cómo interpretarla. La salida esperada no se presentará como una observación del lab.
+- [ ] **Análisis de salida aportada.** Permitir pegar la salida en el chat, identificarla como información del usuario y vincular las conclusiones con esa evidencia y la documentación recuperada.
+- [ ] **Presentación y aceptación.** Ofrecer comandos copiables, fuentes y próximos pasos; verificar que el chat no ejecute comandos, reinicie servicios ni modifique configuraciones. Los botones de ejecución y el acceso SSH no forman parte del alcance.
 
 ## Pendientes para cuando haya acceso
 

@@ -60,6 +60,7 @@ WORKDIR /app
 
 # Copiar el código fuente del backend
 COPY backend/ .
+COPY corpus/ ./corpus/
 
 # Crear directorios necesarios que no están en el repo
 # (geoip/ está vacío y gitignoreado; la DB se persiste via volumen)

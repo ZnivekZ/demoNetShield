@@ -1,0 +1,92 @@
+[
+  {
+    "file": "event_logging.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/manager/event-logging.html",
+    "retrieved_at": "2026-11-26T22:13:21.066553+00:00",
+    "prepared_at": "2026-11-27T03:08:54.745467+00:00",
+    "sha256_original": "981691797b9ca56fdadcb9050bff547ad82671c7e56d94366d76304a35b0c53e",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 7
+  },
+  {
+    "file": "alert_management.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/manager/alert-management.html",
+    "retrieved_at": "2026-11-26T22:13:22.035595+00:00",
+    "prepared_at": "2026-11-27T03:08:55.171184+00:00",
+    "sha256_original": "0eee7803302fb6acb656a3ee4464b1bb77505739fbd7f3cded775b26f14ed668",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 38
+  },
+  {
+    "file": "log_collection.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/capabilities/log-data-collection/monitoring-log-files.html",
+    "retrieved_at": "2026-11-26T22:13:22.488588+00:00",
+    "prepared_at": "2026-11-27T03:08:55.374616+00:00",
+    "sha256_original": "d0a5f838716700a92fa6d5885ba2d9a73585781add6d296bfb06eeddc043496f",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 6
+  },
+  {
+    "file": "decoders.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/ruleset/decoders/index.html",
+    "retrieved_at": "2026-11-26T22:13:22.707380+00:00",
+    "prepared_at": "2026-11-27T03:08:55.508583+00:00",
+    "sha256_original": "c0280f4a80090454b3e156a0c65a397303c97887ff0d7cc239a4fa4a18d16195",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "rules.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/ruleset/rules/index.html",
+    "retrieved_at": "2026-11-26T22:13:22.939984+00:00",
+    "prepared_at": "2026-11-27T03:08:55.704574+00:00",
+    "sha256_original": "30ae6ea372e8783827233835a1fe7e6c8b0cac3f329d6afc46c6c448f57e88fe",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "manager_api.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/api/index.html",
+    "retrieved_at": "2026-11-26T22:13:23.122513+00:00",
+    "prepared_at": "2026-11-27T03:08:55.852296+00:00",
+    "sha256_original": "7d4292725a2219cd46e04b3dd08d1ae7901f78b5ed2ab80ebce1d1a4e8ba73fe",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "indexer_api.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/indexer-api/index.html",
+    "retrieved_at": "2026-11-26T22:13:23.674427+00:00",
+    "prepared_at": "2026-11-27T03:08:56.005221+00:00",
+    "sha256_original": "afe4cdfa61c05c14ee78101fa68acf6004164a8e94f62b4f9cec6b82def47e40",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "inventory.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/capabilities/system-inventory/index.html",
+    "retrieved_at": "2026-11-26T22:13:23.873231+00:00",
+    "prepared_at": "2026-11-27T03:08:56.148328+00:00",
+    "sha256_original": "38e8971f7536735c6dddc9f7a0f975bbadc9bb20ff4231eb67e2087f45c3e771",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "vulnerabilities.md",
+    "url": "https://documentation.wazuh.com/current/user-manual/capabilities/vulnerability-detection/index.html",
+    "retrieved_at": "2026-11-26T22:13:24.258563+00:00",
+    "prepared_at": "2026-11-27T03:08:56.283551+00:00",
+    "sha256_original": "45696f7388c951ac9b71970227c9ae690fa117fa64b209cf686457f042afaf4a",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  }
+]

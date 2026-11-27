@@ -61,6 +61,18 @@ class Settings(BaseSettings):
     fibot_model: str = "openai/gpt-oss-120b"
     fibot_turn_tokens: int = 18000
     fibot_browser_search: bool = False
+    fibot_auto_model: bool = True
+    fibot_model_attempts: int = 8
+    # Independent RAG store; existing application data stays on DATABASE_URL.
+    rag_enabled: bool = False
+    rag_database_url: str = ""
+    rag_max_bytes: int = 524288
+    rag_context_tokens: int = 2800
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_free_confirmed: bool = False
+    cloudflare_daily_neurons: float = 9000
+    cloudflare_chat_reserve: float = 3000
     fibot_alert_time_field: str = "timestamp"
     # Public free-plan baseline. Set these to the exact TPD limits in Groq Console.
     # Displayed remaining tokens are estimates from NetShield's own usage only.

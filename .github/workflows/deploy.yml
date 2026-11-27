@@ -1,6 +1,6 @@
 name: Deploy netShield2
 
-# Se ejecuta cuando haces push a la rama main
+# Se ejecuta cuando haces push a la rama de despliegue wDocker
 on:
   push:
     branches:
@@ -18,23 +18,28 @@ jobs:
 
       # 2. Crear el archivo .env desde el GitHub Secret
       - name: Create .env file
+        env:
+          NETSHIELD_ENV_CONTENT: ${{ secrets.ENV_FILE_CONTENT }}
         run: |
           mkdir -p ./backend
-          echo "${{ secrets.ENV_FILE_CONTENT }}" > ./backend/.env
+          printf '%s\n' "$NETSHIELD_ENV_CONTENT" > ./backend/.env
 
-      # 3. Detener contenedores anteriores
-      - name: Stop existing containers
+      - name: Validate configuration and build
         run: |
-          docker compose --profile prod down --remove-orphans || true
+          docker compose --env-file backend/.env --profile prod config --quiet
+          docker compose --env-file backend/.env --profile prod build backend frontend
 
-      # 4. Construir y levantar los nuevos contenedores
-      - name: Build and start containers
+      - name: Prepare RAG database
         run: |
-          docker compose --profile prod up --build -d
+          docker compose --env-file backend/.env --profile prod up -d --wait rag-postgres
+          docker compose --env-file backend/.env --profile prod run --rm --no-deps backend python -m rag_database
+
+      - name: Update application without stopping PostgreSQL
+        run: |
+          docker compose --env-file backend/.env --profile prod up -d --wait backend frontend
 
       # 5. Verificar que los contenedores están corriendo
       - name: Verify deployment
         run: |
-          sleep 10
-          docker compose --profile prod ps
-          echo "✅ Deploy completado exitosamente!"
+          docker compose --env-file backend/.env --profile prod exec -T backend python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=10)"
+          docker compose --env-file backend/.env --profile prod ps

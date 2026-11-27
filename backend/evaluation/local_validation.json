@@ -1,0 +1,55 @@
+{
+  "date": "2026-11-27",
+  "scope": "Implementación local sin claves del laboratorio ni despliegue",
+  "backend": {
+    "status": "passed",
+    "tests": 105,
+    "fibot_tests": 56,
+    "postgres": "PostgreSQL real descartable con pgvector; vectores sintéticos para probar lógica"
+  },
+  "frontend_build": {
+    "status": "passed",
+    "warning": "Bundle principal mayor de 500 kB"
+  },
+  "frontend_lint_new_components": {
+    "status": "passed"
+  },
+  "typescript_global": {
+    "status": "failed_preexisting",
+    "errors": 26,
+    "affected_files": 20,
+    "evidence": "Los 20 archivos con errores coinciden byte a byte con la copia previa al trabajo; ningún error corresponde a Fibot."
+  },
+  "compose_configuration": {
+    "status": "passed",
+    "docker_image_build": "not_run"
+  },
+  "visual_review": {
+    "status": "passed_with_fixtures",
+    "checked": [
+      "citas",
+      "feedback con motivo y comentario",
+      "editor",
+      "vista previa",
+      "confirmación",
+      "estado de carga",
+      "biblioteca"
+    ],
+    "limitation": "La vista visual usa un adaptador ficticio; la API y persistencia se verifican en las pruebas del backend."
+  },
+  "corpus": {
+    "documents": 9,
+    "format_valid": true,
+    "chunks": 57,
+    "lab_version_verified": false,
+    "published_in_lab": false
+  },
+  "evaluation": {
+    "cases": 32,
+    "offline_validation": "passed",
+    "live_quality": "not_run"
+  },
+  "live_provider_contracts": "not_run",
+  "production_deployment": "not_run",
+  "backup_restore_in_lab": "not_run"
+}

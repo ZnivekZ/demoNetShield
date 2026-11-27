@@ -44,6 +44,8 @@ postman/
 context/
 documentosFunciones/
 *.md
+!backend/prompts/*.md
+!corpus/wazuh/*.md
 PENDIENTES.md
 
 # ── IDE y OS ──────────────────────────────────────────────────────

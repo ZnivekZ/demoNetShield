@@ -42,6 +42,7 @@ from routers import public_tickets as public_tickets_router
 from routers import blocklist as blocklist_router
 from routers import ai_diagnosis as ai_diagnosis_router
 from routers import fibot as fibot_router
+from routers import fibot_documents
 from routers import network_activity as network_activity_router
 from routers import block_candidates as block_candidates_router
 
@@ -201,6 +202,8 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("netshield_starting", env=settings.app_env)
     await init_db()
+    from services import rag
+    rag.start()
     logger.info("database_initialized")
     from services.block_candidate_service import scheduler as candidate_scheduler
     app.state.candidate_task = asyncio.create_task(candidate_scheduler(), name="candidate_scheduler")
@@ -357,6 +360,7 @@ async def lifespan(app: FastAPI):
         await tg_service.close()
     except Exception:
         pass
+    await rag.stop()
     await close_db()
     logger.info("netshield_shutdown_complete")
 
@@ -474,6 +478,7 @@ app.include_router(reputation_router.router)
 app.include_router(digest_router.router)
 app.include_router(ai_diagnosis_router.router)
 app.include_router(fibot_router.router)
+app.include_router(fibot_documents.router)
 app.include_router(network_activity_router.router)
 app.include_router(block_candidates_router.router)
 

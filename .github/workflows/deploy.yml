@@ -20,9 +20,23 @@ jobs:
       - name: Create .env file
         env:
           NETSHIELD_ENV_CONTENT: ${{ secrets.ENV_FILE_CONTENT }}
+          RAG_POSTGRES_PASSWORD_SECRET: ${{ secrets.RAG_POSTGRES_PASSWORD }}
         run: |
+          if [ -z "$NETSHIELD_ENV_CONTENT" ]; then
+            echo "Falta el secreto ENV_FILE_CONTENT de GitHub Actions."
+            exit 1
+          fi
           mkdir -p ./backend
           printf '%s\n' "$NETSHIELD_ENV_CONTENT" > ./backend/.env
+          # Un secreto separado permite activar RAG sin reescribir todo ENV_FILE_CONTENT.
+          # Debe ser estable entre despliegues: PostgreSQL lo usa al crear el volumen.
+          if [ -n "$RAG_POSTGRES_PASSWORD_SECRET" ]; then
+            printf '\nRAG_POSTGRES_PASSWORD=%s\n' "$RAG_POSTGRES_PASSWORD_SECRET" >> ./backend/.env
+          fi
+          if ! grep -Eq '^RAG_POSTGRES_PASSWORD=[A-Za-z0-9_-]{16,128}$' ./backend/.env; then
+            echo "Falta RAG_POSTGRES_PASSWORD o contiene caracteres incompatibles con la URL. Configurá el secreto RAG_POSTGRES_PASSWORD (16-128 caracteres alfanuméricos, guion o guion bajo) o agregalo a ENV_FILE_CONTENT."
+            exit 1
+          fi
 
       - name: Validate configuration and build
         run: |

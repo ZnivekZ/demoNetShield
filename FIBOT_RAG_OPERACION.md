@@ -10,7 +10,7 @@ Resultado local: **105 pruebas del backend aprobadas**, con PostgreSQL real desc
 
 ## 1. Configuración del laboratorio
 
-Añadir estas variables a `backend/.env` y al secreto **ENV_FILE_CONTENT** de GitHub Actions antes del primer despliegue:
+Añadir estas variables a `backend/.env` y al secreto **ENV_FILE_CONTENT** de GitHub Actions antes del primer despliegue. La contraseña también puede configurarse como secreto independiente **RAG_POSTGRES_PASSWORD** en GitHub Actions; ese secreto tiene prioridad y evita editar el contenido completo de `ENV_FILE_CONTENT`:
 
 ```dotenv
 RAG_POSTGRES_PASSWORD=<contraseña hexadecimal estable>
@@ -23,7 +23,7 @@ CLOUDFLARE_CHAT_RESERVE=3000
 FIBOT_AUTO_MODEL=true
 ```
 
-Generar la contraseña una vez con `openssl rand -hex 24`. Guardarla en el gestor de secretos. Cambiar esta variable después de inicializar el volumen **no cambia** la contraseña del usuario de PostgreSQL: una rotación posterior requiere actualizar ambos lados de forma coordinada.
+Generar la contraseña una vez con `openssl rand -hex 24`. Copiar los 48 caracteres a **Settings → Secrets and variables → Actions → New repository secret**, nombre `RAG_POSTGRES_PASSWORD`, valor generado. Mantener el mismo valor en despliegues siguientes. El workflow valida su presencia antes de construir imágenes y acepta caracteres alfanuméricos, `-` y `_` (16 a 128 caracteres). Cambiar esta variable después de inicializar el volumen **no cambia** la contraseña del usuario de PostgreSQL: una rotación posterior requiere actualizar ambos lados de forma coordinada.
 
 `CLOUDFLARE_FREE_CONFIRMED=true` declara que se verificó **Workers Free**, sin desborde de pago. El cliente no contrata ni habilita pago; tampoco puede convertir una cuenta Paid en Free. La reserva local no incluye consumo de otras aplicaciones de la cuenta. Se reserva conservadoramente entrada y salida antes de cada llamada, incluso si una respuesta falla y no se conoce su consumo. Las preguntas tienen prioridad sobre la indexación. La cuota reinicia a las 00:00 UTC según [Cloudflare](https://developers.cloudflare.com/workers-ai/platform/pricing/).
 

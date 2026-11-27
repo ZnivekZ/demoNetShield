@@ -38,9 +38,10 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80
 
-# Healthcheck nativo de Nginx
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q --spider http://localhost:80/ || exit 1
+# Comprobar el SPA dentro del contenedor por IPv4. "localhost" puede
+# resolverse primero como ::1, mientras este server escucha en IPv4.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:80/ || exit 1
 
 # nginx se ejecuta en foreground (necesario para Docker)
 CMD ["nginx", "-g", "daemon off;"]

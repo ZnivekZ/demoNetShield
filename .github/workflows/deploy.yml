@@ -50,7 +50,15 @@ jobs:
 
       - name: Update application without stopping PostgreSQL
         run: |
-          docker compose --env-file backend/.env --profile prod up -d --wait backend frontend
+          if ! docker compose --env-file backend/.env --profile prod up -d --wait backend frontend; then
+            echo "Estado de los servicios:"
+            docker compose --env-file backend/.env --profile prod ps || true
+            echo "Últimos resultados del healthcheck del frontend:"
+            docker inspect --format '{{range .State.Health.Log}}{{println .Output}}{{end}}' netshield-frontend || true
+            echo "Últimos logs del frontend:"
+            docker logs --tail 80 netshield-frontend || true
+            exit 1
+          fi
 
       # 5. Verificar que los contenedores están corriendo
       - name: Verify deployment

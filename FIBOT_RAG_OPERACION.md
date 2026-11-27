@@ -35,6 +35,16 @@ Compose construye `RAG_DATABASE_URL` para `rag-postgres`. Para ejecutar el backe
 
 GitHub Actions valida Compose, construye las imágenes, inicia PostgreSQL, aplica las migraciones y actualiza backend/frontend comprobando salud. Ya no detiene todo el Compose en cada actualización. Para realizar ese mismo flujo manual desde la raíz del repositorio:
 
+Si el paso de actualización informa `netshield-frontend is unhealthy`, el workflow imprime los últimos resultados del healthcheck y los logs de Nginx. Esos contenedores están en el **LXC Debian que ejecuta el runner de GitHub Actions**, no en la computadora desde la que se consulta el repositorio. Entrar primero a la consola del LXC desde Proxmox o mediante `ssh usuario@IP_DEL_LXC`; allí se puede inspeccionar el contenedor antes de reintentar:
+
+```bash
+sudo docker inspect --format '{{range .State.Health.Log}}{{println .Output}}{{end}}' netshield-frontend
+sudo docker logs --tail 80 netshield-frontend
+sudo docker exec netshield-frontend sh -c 'wget -S -O /dev/null http://127.0.0.1:80/ 2>&1'
+```
+
+La prueba de salud de la imagen consulta IPv4 (`127.0.0.1`) y descarga `/` sin guardar contenido. Si este comando devuelve HTTP 200 pero el contenedor continúa unhealthy, comparar la imagen en ejecución con la última compilación y revisar el historial de salud; si falla, los logs indican si Nginx arrancó y si existe `index.html`.
+
 ```bash
 docker compose --env-file backend/.env --profile prod config --quiet
 docker compose --env-file backend/.env --profile prod build backend frontend

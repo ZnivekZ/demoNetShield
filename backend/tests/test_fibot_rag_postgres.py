@@ -43,6 +43,9 @@ class PostgreSQL(IsolatedAsyncioTestCase):
         self.assertEqual(self.embed.await_count, 3)
         result = await rag.search('TEST-1234', product='wazuh')
         self.assertTrue(any('TEST-1234' in row['excerpt'] for row in result['rows']))
+        broad_topic = await rag.search('TEST-1234', product='Wazuh', topic='API')
+        self.assertTrue(any('TEST-1234' in row['excerpt'] for row in broad_topic['rows']))
+        self.assertIn('todos los temas', broad_topic['notice'])
         self.assertEqual((await rag.search('TEST-1234', product='netbox'))['rows'], [])
         before = self.embed.await_count
         duplicate = await rag.submit(DOCUMENT, uuid4(), 1, first['document_id'])

@@ -201,11 +201,18 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
     params = {"question": question, "product": product, "version": version, "topic": topic}
     where = """ FROM rag_chunks c JOIN rag_documents d ON d.id=c.document_id
         WHERE NOT d.removed AND c.generation=d.active_generation
-        AND (CAST(:product AS text) IS NULL OR d.metadata->>'producto'=:product)
+        AND (CAST(:product AS text) IS NULL OR lower(d.metadata->>'producto')=lower(CAST(:product AS text)))
         AND (CAST(:version AS text) IS NULL OR d.metadata->>'version_producto'=:version)
         AND (CAST(:topic AS text) IS NULL OR d.metadata->>'tema'=:topic) """
     fields = "c.id,c.document_id,c.section,c.content,c.position,d.metadata,c.generation"
-    if not await rows("SELECT c.id" + where + " LIMIT 1", **params):
+    has_sources = await rows("SELECT c.id" + where + " LIMIT 1", **params)
+    filter_notice = None
+    if not has_sources and topic is not None:
+        params["topic"] = None
+        has_sources = await rows("SELECT c.id" + where + " LIMIT 1", **params)
+        if has_sources:
+            filter_notice = "No hubo coincidencias con el tema solicitado; se amplió la búsqueda a todos los temas."
+    if not has_sources:
         return {"source": "documentation", "rows": [], "retrieval": "none", "question": question,
                 "notice": "No hay documentos publicados con estos filtros. Probá sin versión o tema si no se conocen.", "total_documents": 0}
     # Exact literal matches supplement language-independent full text matching.
@@ -258,4 +265,5 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
                 break
             append(neighbor)
     return {"source": "documentation", "rows": selected, "retrieval": "textual" if warning else "hybrid",
-            "notice": warning, "question": question, "total_documents": len(selected)}
+            "notice": " ".join(part for part in (filter_notice, warning) if part) or None,
+            "question": question, "total_documents": len(selected)}

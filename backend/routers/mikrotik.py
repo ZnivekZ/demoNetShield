@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
@@ -17,7 +17,9 @@ from services.audit_service import log_action
 from schemas.common import APIResponse
 from schemas.mikrotik import BlockIPRequest, UnblockIPRequest
 from services import blocklist_store
+from services.mikrotik_log_collector import stored_log_view
 from services.mikrotik_service import MikroTikService, get_mikrotik_service
+from config import get_settings
 
 logger = structlog.get_logger(__name__)
 
@@ -170,6 +172,19 @@ async def get_logs(
     except Exception as e:
         logger.error("api_get_logs_failed", error=str(e))
         return APIResponse.fail(f"Failed to fetch logs: {str(e)}")
+
+
+@router.get("/logs/collected")
+async def get_collected_logs(
+    limit: int = Query(50, ge=1, le=200),
+    before_sequence: int | None = Query(None, ge=1),
+    topic: str | None = Query(None, min_length=1, max_length=80),
+    search: str | None = Query(None, min_length=1, max_length=120),
+    db: AsyncSession = Depends(get_db),
+) -> APIResponse:
+    """Inspect locally persisted RouterOS logs and collector continuity."""
+    return APIResponse.ok(await stored_log_view(db, settings=get_settings(), limit=limit,
+                                                before_sequence=before_sequence, topic=topic, search=search))
 
 
 # ── New Security Panel Endpoints ──────────────────────────────────

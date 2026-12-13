@@ -1,0 +1,467 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+
+body[data-design="bitacora"][data-mode="light"] {
+  --canvas: #ebece7;
+  --surface: #f8f8f3;
+  --surface-2: #e9ece6;
+  --sidebar: #e2e7e0;
+  --ink: #1e302d;
+  --muted: #586d66;
+  --line: #80938a;
+  --soft-line: #c7d0c8;
+  --shadow: #9dac9f;
+  --yellow: #d9c48b;
+  --lime: #b2c8a8;
+  --pink: #c6b2b4;
+  --coral: #cd9a8b;
+  --purple: #b6b1c2;
+  --blue: #507e82;
+  --chart-grid: #cad4cc;
+  --white: #f8f8f3;
+  --bit-accent: #245d5c;
+  --bit-urgent: #b55c4e;
+}
+body[data-design="bitacora"][data-mode="dark"] {
+  --canvas: #141e1d;
+  --surface: #1d2a28;
+  --surface-2: #22312e;
+  --sidebar: #182522;
+  --ink: #e9eee7;
+  --muted: #a8beb3;
+  --line: #688178;
+  --soft-line: #3d554c;
+  --shadow: #0a1311;
+  --yellow: #b7a36d;
+  --lime: #93ad8e;
+  --pink: #aa8e94;
+  --coral: #b77f74;
+  --purple: #9993ab;
+  --blue: #73a9aa;
+  --chart-grid: #385047;
+  --white: #253431;
+  --bit-accent: #91c5b4;
+  --bit-urgent: #e7a091;
+}
+body[data-design="bitacora"] {
+  font-family: 'IBM Plex Sans', Arial, sans-serif;
+  line-height: 1.5;
+}
+body[data-design="bitacora"] .brand small,
+body[data-design="bitacora"] .sidebar-label,
+body[data-design="bitacora"] .eyebrow,
+body[data-design="bitacora"] .top-kicker,
+body[data-design="bitacora"] .top-left > strong,
+body[data-design="bitacora"] .tiny-label,
+body[data-design="bitacora"] .mock-tag,
+body[data-design="bitacora"] .stat-top,
+body[data-design="bitacora"] .mini-pill,
+body[data-design="bitacora"] .severity,
+body[data-design="bitacora"] .count-badge,
+body[data-design="bitacora"] .table-footer,
+body[data-design="bitacora"] .data-table th,
+body[data-design="bitacora"] .agent-online,
+body[data-design="bitacora"] .agent-offline,
+body[data-design="bitacora"] .network-numbers small,
+body[data-design="bitacora"] .mono,
+body[data-design="bitacora"] .chart-label,
+body[data-design="bitacora"] .web-type > span,
+body[data-design="bitacora"] .mode-row > span {
+  font-family: 'IBM Plex Mono', monospace;
+  letter-spacing: .025em;
+}
+body[data-design="bitacora"] .sidebar { border-right: 1px solid var(--line); }
+body[data-design="bitacora"] .brand { border-bottom: 1px solid var(--line); }
+body[data-design="bitacora"] .brand-mark {
+  background: var(--bit-accent);
+  color: var(--surface);
+  border: 1px solid var(--bit-accent);
+  border-radius: 2px;
+  box-shadow: none;
+  letter-spacing: -.06em;
+}
+body[data-design="bitacora"] .brand-mark span { display: none; }
+body[data-design="bitacora"] .brand strong { font-size: 16px; letter-spacing: .025em; font-weight: 700; }
+body[data-design="bitacora"] .design-card {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  box-shadow: none;
+}
+body[data-design="bitacora"] .design-id {
+  background: var(--bit-accent);
+  color: var(--surface);
+  border-color: var(--bit-accent);
+}
+body[data-design="bitacora"] .nav-item { border-radius: 2px; font-weight: 600; }
+body[data-design="bitacora"] .nav-item.active {
+  border: 0;
+  border-left: 3px solid var(--bit-accent);
+  background: var(--surface);
+  box-shadow: none;
+}
+body[data-design="bitacora"] .nav-item.active .nav-icon {
+  background: transparent;
+  border: 0;
+  color: var(--bit-accent);
+}
+body[data-design="bitacora"] .topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+body[data-design="bitacora"] .live-chip,
+body[data-design="bitacora"] .mock-tag { border-radius: 2px; }
+body[data-design="bitacora"] .avatar {
+  background: var(--bit-accent);
+  color: var(--surface);
+  border-color: var(--bit-accent);
+  border-radius: 2px;
+}
+body[data-design="bitacora"] .theme-switch,
+body[data-design="bitacora"] .web-type .segmented {
+  border-radius: 2px;
+  border-width: 1px;
+  background: var(--surface-2);
+}
+body[data-design="bitacora"] .theme-switch button,
+body[data-design="bitacora"] .web-type .segmented button { border-radius: 1px; }
+body[data-design="bitacora"] .theme-switch button.selected,
+body[data-design="bitacora"] .web-type .segmented button.active {
+  background: var(--bit-accent);
+  color: var(--surface);
+  box-shadow: none;
+}
+body[data-design="bitacora"] .page { max-width: 1410px; }
+body[data-design="bitacora"] .page-heading {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+}
+body[data-design="bitacora"] .page-heading h1 {
+  font-size: clamp(32px, 3.25vw, 48px);
+  font-weight: 600;
+  letter-spacing: -.04em;
+  line-height: 1.15;
+}
+body[data-design="bitacora"] .page-heading p { color: var(--muted); }
+body[data-design="bitacora"] .highlight {
+  background: transparent;
+  color: var(--bit-accent);
+  padding: 0;
+  box-shadow: none;
+}
+body[data-design="bitacora"][data-mode="dark"] .highlight { color: var(--bit-accent); }
+body[data-design="bitacora"] .heading-side {
+  background: transparent;
+  border: 0;
+  border-left: 2px solid var(--bit-accent);
+  border-radius: 0;
+  box-shadow: none;
+  min-width: 210px;
+  padding: 7px 0 7px 15px;
+}
+body[data-design="bitacora"] .heading-counter {
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-left: 2px solid var(--bit-accent);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 7px 0 7px 15px;
+}
+body[data-design="bitacora"] .heading-counter strong { font-size: 33px; }
+body[data-design="bitacora"] .fibot-face {
+  width: 55px;
+  height: 55px;
+  background: transparent;
+  color: var(--bit-accent);
+  border: 1px solid var(--bit-accent);
+  border-radius: 50%;
+  box-shadow: none;
+  font-size: 30px;
+}
+
+/* Un instrumento de lectura rápida: cuatro cifras en una sola banda. */
+body[data-design="bitacora"] .stats-grid {
+  gap: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+body[data-design="bitacora"] .stat-card,
+body[data-design="bitacora"] .stat-card.yellow,
+body[data-design="bitacora"] .stat-card.lime,
+body[data-design="bitacora"] .stat-card.pink,
+body[data-design="bitacora"] .stat-card.plain {
+  min-height: 128px;
+  padding: 16px 20px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 0;
+  border-right: 1px solid var(--soft-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+body[data-design="bitacora"] .stat-card:last-child { border-right: 0; }
+body[data-design="bitacora"] .stat-card > strong {
+  font-size: clamp(33px, 3.1vw, 43px);
+  font-weight: 600;
+  letter-spacing: -.055em;
+  margin: 5px 0 1px;
+}
+body[data-design="bitacora"] .stat-top { color: var(--muted); font-size: 10px; }
+body[data-design="bitacora"] .stat-icon {
+  background: transparent;
+  color: var(--bit-accent);
+  border: 0;
+  font-size: 18px;
+}
+body[data-design="bitacora"] .stat-card.pink .stat-icon { color: var(--bit-urgent); }
+body[data-design="bitacora"][data-mode="dark"] .stat-card:not(.plain) .stat-denom { color: var(--muted); }
+body[data-design="bitacora"] .stat-bottom { color: var(--muted); }
+body[data-design="bitacora"] .mini-pill {
+  background: transparent;
+  border-color: var(--soft-line);
+  color: var(--ink);
+  border-radius: 2px;
+}
+body[data-design="bitacora"] .dashboard-grid {
+  grid-template-columns: minmax(0, 1.15fr) minmax(330px, .85fr);
+  gap: 14px;
+  margin-top: 17px;
+}
+body[data-design="bitacora"] .chart-panel { grid-column: 1 / -1; }
+body[data-design="bitacora"] .chart-panel .line-chart { height: 276px; }
+body[data-design="bitacora"] .panel,
+body[data-design="bitacora"] .agent-card,
+body[data-design="bitacora"] .fibot-workspace,
+body[data-design="bitacora"] .result-card,
+body[data-design="bitacora"] .document-card,
+body[data-design="bitacora"] .history-row {
+  border: 1px solid var(--soft-line);
+  border-radius: 2px;
+  background: var(--surface);
+  box-shadow: none;
+}
+body[data-design="bitacora"] .panel { padding: 21px; }
+body[data-design="bitacora"] .panel-head h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+body[data-design="bitacora"] .eyebrow { color: var(--bit-accent); font-size: 10px; }
+body[data-design="bitacora"] .chart-legend { justify-content: start; }
+body[data-design="bitacora"] .line-chart .area { fill: var(--blue); opacity: .08; }
+body[data-design="bitacora"] .line-chart .primary-line { stroke: var(--bit-accent); stroke-width: 2; }
+body[data-design="bitacora"] .line-chart .secondary-line { stroke: var(--bit-urgent); stroke-width: 1.7; }
+body[data-design="bitacora"] .donut {
+  background: conic-gradient(#b55c4e 0 10%, #be8a5d 10% 33%, #a4a2ad 33% 65%, #8baa87 65% 100%);
+  border-color: var(--soft-line);
+}
+body[data-design="bitacora"] .donut > div { border-color: var(--soft-line); }
+body[data-design="bitacora"] .action-row { padding: 10px 0; }
+body[data-design="bitacora"] .action-glyph,
+body[data-design="bitacora"] .summary-symbol {
+  width: 29px;
+  height: 29px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 16px;
+}
+body[data-design="bitacora"] .action-glyph.coral,
+body[data-design="bitacora"] .summary-symbol.red-bg { color: var(--bit-urgent); }
+body[data-design="bitacora"] .count-badge {
+  background: transparent;
+  color: var(--bit-accent);
+  border: 1px solid var(--soft-line);
+  border-radius: 2px;
+}
+body[data-design="bitacora"] .bar-row > div { border-color: var(--soft-line); background: var(--surface-2); }
+body[data-design="bitacora"] .bar-row i { filter: saturate(.35); }
+
+/* Alertas como registro: los colores se reservan a la prioridad. */
+body[data-design="bitacora"] .alert-summary { gap: 0; margin-bottom: 16px; }
+body[data-design="bitacora"] .alert-summary > div {
+  border: 0;
+  border-top: 1px solid var(--soft-line);
+  border-bottom: 1px solid var(--soft-line);
+  border-right: 1px solid var(--soft-line);
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--surface);
+}
+body[data-design="bitacora"] .alert-summary > div:first-child { border-left: 2px solid var(--bit-urgent); }
+body[data-design="bitacora"] .table-panel { padding: 0; }
+body[data-design="bitacora"] .table-panel > .panel-head { padding: 19px 20px 14px; }
+body[data-design="bitacora"] .data-table th {
+  background: var(--surface-2);
+  border-color: var(--soft-line);
+  font-size: 10px;
+}
+body[data-design="bitacora"] .data-table td { border-color: var(--soft-line); }
+body[data-design="bitacora"] .data-table tr:hover td { background: var(--surface-2); }
+body[data-design="bitacora"] .data-table td:first-child { border-left: 3px solid transparent; }
+body[data-design="bitacora"] .data-table tr:has(.severity.critical) td:first-child { border-left-color: #b55c4e; }
+body[data-design="bitacora"] .data-table tr:has(.severity.high) td:first-child { border-left-color: #be8a5d; }
+body[data-design="bitacora"] .data-table tr:has(.severity.medium) td:first-child { border-left-color: #8f9c81; }
+body[data-design="bitacora"] .severity {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+}
+body[data-design="bitacora"] .severity.critical { color: var(--bit-urgent); }
+body[data-design="bitacora"] .severity.high { color: #a17439; }
+body[data-design="bitacora"][data-mode="dark"] .severity.high { color: #e0b37d; }
+body[data-design="bitacora"] .severity.safe { color: var(--bit-accent); }
+body[data-design="bitacora"] .row-detail {
+  background: transparent;
+  color: var(--bit-accent);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+body[data-design="bitacora"] .search-box { border-color: var(--soft-line); border-radius: 2px; }
+
+/* Inventario con marcas de estado y lectura técnica. */
+body[data-design="bitacora"] .agent-grid { gap: 14px; }
+body[data-design="bitacora"] .agent-card { border-left: 3px solid var(--bit-accent); }
+body[data-design="bitacora"] .agent-card.offline { border-left-color: var(--bit-urgent); }
+body[data-design="bitacora"] .agent-card h2 { font-weight: 600; letter-spacing: -.025em; }
+body[data-design="bitacora"] .agent-machine,
+body[data-design="bitacora"] .doc-icon {
+  background: var(--surface-2);
+  color: var(--bit-accent);
+  border: 1px solid var(--soft-line);
+  border-radius: 2px;
+}
+body[data-design="bitacora"] .agent-online,
+body[data-design="bitacora"] .agent-offline {
+  background: transparent;
+  border: 0;
+  color: var(--bit-accent);
+}
+body[data-design="bitacora"] .agent-offline { color: var(--bit-urgent); }
+body[data-design="bitacora"] .agent-metrics i { border-color: var(--soft-line); background: var(--surface-2); }
+body[data-design="bitacora"] .agent-metrics b { filter: saturate(.4); }
+body[data-design="bitacora"] .offline-message { border-color: var(--soft-line); }
+
+/* Fibot presenta un informe legible dentro de la conversación. */
+body[data-design="bitacora"] .fibot-workspace { border-color: var(--line); }
+body[data-design="bitacora"] .chat-sidebar { background: var(--surface-2); border-color: var(--soft-line); }
+body[data-design="bitacora"] .chat-thread { border-radius: 0; }
+body[data-design="bitacora"] .chat-thread.active {
+  background: var(--surface);
+  color: var(--ink);
+  border: 0;
+  border-left: 3px solid var(--bit-accent);
+  box-shadow: none;
+}
+body[data-design="bitacora"][data-mode="dark"] .chat-thread.active small { color: var(--muted); }
+body[data-design="bitacora"] .conversation { background: var(--surface); }
+body[data-design="bitacora"] .conversation-header { border-color: var(--soft-line); }
+body[data-design="bitacora"] .conversation-header h2 { font-weight: 600; }
+body[data-design="bitacora"] .question-bubble {
+  width: auto;
+  max-width: none;
+  margin: 20px 0;
+  padding: 7px 0 7px 15px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-left: 2px solid var(--bit-accent);
+  border-radius: 0;
+  box-shadow: none;
+}
+body[data-design="bitacora"] .question-bubble small { color: var(--muted); opacity: 1; }
+body[data-design="bitacora"] .question-bubble strong { font-weight: 600; }
+body[data-design="bitacora"] .answer-head .fibot-mini {
+  background: transparent;
+  color: var(--bit-accent);
+  border-color: var(--bit-accent);
+  border-radius: 50%;
+}
+body[data-design="bitacora"] .answer-copy {
+  max-width: 740px;
+  font-size: 14px;
+  line-height: 1.72;
+}
+body[data-design="bitacora"] .answer-copy h3 { font-size: 17px; font-weight: 600; }
+body[data-design="bitacora"] .result-card { border-color: var(--soft-line); }
+body[data-design="bitacora"] .result-header { border-color: var(--soft-line); }
+body[data-design="bitacora"] .result-header strong { font-size: 14px; font-weight: 600; }
+body[data-design="bitacora"] .result-content { padding: 18px; }
+body[data-design="bitacora"] .fibot-bar-chart i { border-color: var(--soft-line); background: var(--surface-2); }
+body[data-design="bitacora"] .fibot-bar-chart i b {
+  background: var(--bit-accent);
+  border: 0;
+}
+body[data-design="bitacora"] .result-table th { background: var(--surface-2); }
+body[data-design="bitacora"] .result-table th,
+body[data-design="bitacora"] .result-table td { border-color: var(--soft-line); }
+body[data-design="bitacora"] .cite {
+  background: transparent;
+  color: var(--bit-accent);
+  border: 0;
+  border-bottom: 1px solid var(--bit-accent);
+}
+body[data-design="bitacora"] .code-block,
+body[data-design="bitacora"] .result-code {
+  font-family: 'IBM Plex Mono', monospace;
+  border-color: var(--soft-line);
+  border-radius: 2px;
+}
+body[data-design="bitacora"] .composer { border-color: var(--soft-line); border-radius: 2px; }
+body[data-design="bitacora"] .source-card { background: var(--surface-2); color: var(--ink); border-color: var(--soft-line); }
+body[data-design="bitacora"] .activity-panel { border-color: var(--soft-line); }
+body[data-design="bitacora"] .segmented:not(.web-type .segmented) {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--soft-line);
+  border-radius: 0;
+  padding: 0;
+  gap: 8px;
+}
+body[data-design="bitacora"] .segmented:not(.web-type .segmented) button {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+body[data-design="bitacora"] .segmented:not(.web-type .segmented) button.active {
+  background: transparent;
+  color: var(--bit-accent);
+  border-bottom-color: var(--bit-accent);
+  box-shadow: none;
+}
+body[data-design="bitacora"] .modal-backdrop { place-items: stretch end; padding: 0; }
+body[data-design="bitacora"] .detail-modal {
+  width: min(490px, 100%);
+  height: 100%;
+  overflow: auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: -12px 0 30px #0003;
+}
+body[data-design="bitacora"] .modal-note { background: var(--surface-2); border-color: var(--soft-line); }
+
+@media (max-width: 950px) {
+  body[data-design="bitacora"] .dashboard-grid { grid-template-columns: 1fr; }
+  body[data-design="bitacora"] .chart-panel { grid-column: auto; }
+}
+@media (max-width: 730px) {
+  body[data-design="bitacora"] .stat-card { min-height: 112px; }
+  body[data-design="bitacora"] .stat-card:nth-child(2) { border-right: 0; }
+  body[data-design="bitacora"] .stat-card:nth-child(-n+2) { border-bottom: 1px solid var(--soft-line); }
+  body[data-design="bitacora"] .page-heading { align-items: start; }
+  body[data-design="bitacora"] .chart-panel .line-chart { height: 214px; }
+}
+@media (max-width: 480px) {
+  body[data-design="bitacora"] .stat-card { padding: 12px; }
+  body[data-design="bitacora"] .stat-card > strong { font-size: 32px; }
+  body[data-design="bitacora"] .stat-card .stat-icon { font-size: 15px; }
+  body[data-design="bitacora"] .page-heading h1 { font-size: 32px; }
+  body[data-design="bitacora"] .result-header { flex-direction: column; align-items: stretch; }
+}

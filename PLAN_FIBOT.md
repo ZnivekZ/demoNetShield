@@ -1,8 +1,44 @@
 # Plan de implementación de Fibot
 
+La planificación del 13 de diciembre de 2026 está consolidada en [Evolución de Fibot y seguimiento de IP](PLAN_FIBOT_EVOLUCION.md): imágenes, cuotas, prompts, memoria, borrado, consultas de tráfico e IP y recepción automática de IP desde alertas con etiquetas según el piso de bloqueo temporal. Es trabajo planificado, pendiente de implementación.
+
 La ampliación acordada al 26 de noviembre de 2026 está en [Plan de implementación del RAG de Fibot](PLAN_FIBOT_RAG.md). Ese plan define consultas generales sin agentes, historial y feedback compartidos entre usuarios autenticados, PostgreSQL solo para RAG, capa gratuita y selección de modelos. La consola queda limitada a comandos sugeridos. Las referencias siguientes a privacidad por propietario y prioridad fija de modelos describen el piloto anterior, no los requisitos de la ampliación.
 
 Fibot será un ítem del menú de NetShield que abrirá el chat de investigación. El técnico elegirá agentes, preguntará en castellano y podrá revisar la evidencia y el recorrido de cada consulta. El chat de uso operativo consultará el lab real. Si una fuente está desconectada, indicará su estado. Los datos y servicios simulados se usarán exclusivamente en las pruebas automáticas de desarrollo.
+
+## Investigación temporal de MikroTik (10 de diciembre de 2026)
+
+`investigar_incidente_mikrotik` permite preguntar por un corte en un período, un intervalo con zona horaria o alrededor de «hace N minutos». El backend fija una ventana UTC y consulta logs y muestras WAN/DNS retenidos localmente, además de interfaces, ruta IPv4 `0.0.0.0/0`, recursos, clientes DHCP, clientes PPPoE y configuración DNS actuales del router. Si se seleccionaron agentes, consulta en Wazuh Alerts solo las reglas MikroTik `110501`–`110504` de esos agentes y del router configurado. Cada fuente conserva hora, cantidad, muestra, cobertura y error por separado. La vista de Fibot muestra una línea temporal de eventos y después las lecturas actuales.
+
+Las señales extraídas de logs (`reinicio_no_ordenado`, `enlace_caido`, `enlace_levantado`, `acceso_fallido`, `conexion_rechazada`) son descripciones de mensajes, no diagnósticos causales. Las lecturas RouterOS actuales no reconstruyen el estado durante el incidente; una alerta Wazuh puede representar el mismo evento que ya está en el histórico local. La respuesta debe distinguir observaciones, hipótesis y comprobaciones pendientes. Cero alertas tampoco valida que las reglas o la ingesta Wazuh estén activas. La aceptación con router y manager reales sigue pendiente.
+
+### Lecturas WAN y DNS (paso 12)
+
+Fibot puede consultar por separado `/ip/dhcp-client`, `/interface/pppoe-client` y `/ip/dns` mediante `print`, sin filtros arbitrarios y con resultados acotados. La investigación de un corte incluye esas tres lecturas. Las respuestas exponen únicamente campos de diagnóstico: interfaz, estado y concesión del cliente DHCP; interfaz, estado y banderas del cliente PPPoE; servidores y opciones DNS. Se excluyen identificadores DHCP, usuario y contraseña PPPoE y la URL DoH. Un menú de clientes vacío se muestra como «No aplica»: puede usarse otro método de salida. Una configuración DNS visible no confirma que las consultas DNS resuelvan. Todo esto describe el momento de la consulta; la validación con RouterOS real sigue pendiente.
+
+### Muestras históricas WAN y DNS (paso 13)
+
+Un recolector independiente consulta cada 30 segundos DHCP cliente, PPPoE, DNS y la ruta IPv4 por defecto cuando `MIKROTIK_WAN_SNAPSHOT_ENABLED=true`; comienza desactivado hasta tener acceso al lab. Guarda en la base local únicamente campos permitidos, como máximo 50 filas por menú y lectura, y elimina las muestras anteriores a 14 días por defecto. Cada muestra registra su hora de observación, si la lectura respondió, devolvió un menú vacío o falló, y si el intervalo desde la muestra anterior fue prolongado. No se almacenan credenciales PPPoE ni URL DoH. La implementación supone un solo proceso recolector; un despliegue con varios workers necesitaría un bloqueo o líder compartido.
+
+La investigación temporal consulta estas muestras dentro de la misma ventana UTC que los logs y las alertas. Fibot puede contrastar estados sucesivos y mostrar la primera y última muestra, fallas, huecos y recortes por fuente. Un cambio entre dos muestras solo acota cuándo pudo ocurrir; no identifica el segundo exacto ni demuestra causalidad. Si la recolección está desactivada, no hubo muestras en la ventana o falta cobertura, el resultado lo indica. El historial no se reconstruye retroactivamente antes de habilitar el recolector. Las pruebas usan SQLite temporal y un router simulado; la aceptación con el lab real está pendiente.
+
+### Transiciones observadas (paso 14)
+
+La investigación resalta los cambios de `bound` en un cliente DHCP, el estado `running` de PPPoE, la presencia o actividad de la ruta IPv4 por defecto, cambios de puerta de enlace activa y cambios en servidores u opción DoH de DNS. Cada señal conserva la última hora del estado anterior (`desde`) y la primera hora del nuevo (`hasta`). Si entre ambas hubo una lectura fallida o un intervalo prolongado, se marca `cobertura_incompleta`. No se interpreta un menú de clientes vacío como caída de PPPoE o pérdida de una concesión. Los cambios DNS describen configuración, no éxito o fallo de resolución.
+
+Para mantener la consulta acotada se analizan como máximo las últimas 200 muestras por fuente dentro de la ventana; se puede comparar además una muestra inmediatamente anterior al inicio si está a no más de 1,5 intervalos de recolección. El resultado informa si el análisis o la muestra visible quedaron recortados. Se muestran las transiciones más recientes y se priorizan en el resumen enviado a Fibot. Las pruebas cubren cambios, recuperación, menús vacíos, lecturas fallidas, huecos, recortes y el intervalo consultado; falta validar los campos y ritmos con el lab real.
+
+### Evaluación de preguntas de incidentes
+
+El catálogo [`mikrotik_incident_cases.json`](backend/evaluation/mikrotik_incident_cases.json) contiene formulaciones de cortes, reinicios, preguntas conceptuales y una consulta por IP. Para preguntas claras sobre un incidente, el backend exige `investigar_incidente_mikrotik` en la primera llamada. Las expresiones numéricas «hace N minutos/horas» y «últimos N minutos/horas» se resuelven desde la hora fija del turno, aunque el modelo proponga otro período. Si el proveedor no pide la herramienta, Fibot devuelve un resultado parcial sin inventar una respuesta operativa. Tras la consulta vuelve a habilitar las demás herramientas para seguimientos.
+
+Una comprobación local rechaza frases causales tajantes como «el corte se debió a...», negaciones definitivas del corte, éxito DNS inferido de su configuración, ausencia de alertas Wazuh cuando esa fuente no se consultó, horas exactas de cambio inferidas de muestras y una inferencia explícita del estado actual hacia el pasado. Ante una de esas frases devuelve un resumen limitado a señales, intervalos observados y cobertura. Las respuestas aceptadas reciben una nota de cobertura construida por el backend cuando hay fuentes parciales, sin verificar o con error. Estos controles cubren patrones explícitos; no equivalen a una verificación semántica general.
+
+### Evaluación de respuestas completas (paso 15)
+
+El [catálogo de nueve respuestas](backend/evaluation/mikrotik_response_cases.json) contiene cortes con recuperación, ventanas con huecos y configuración DNS, con respuestas cautelosas y afirmaciones sin respaldo. La [prueba de extremo a extremo](backend/tests/test_fibot_incident_policy.py) simula las dos intervenciones del modelo, la llamada de herramienta, la ventana corregida por el servidor, la evidencia enviada de vuelta al modelo, la respuesta final y la persistencia del resultado. Verifica que las respuestas válidas se conserven y que las afirmaciones rechazadas no lleguen al usuario. Se ejecuta con `cd backend && ../.venv/bin/python -m unittest discover -s tests -p 'test_fibot_incident_policy.py' -q`.
+
+El [verificador opcional de Groq](backend/evaluation/check_incident_provider.py) se ejecuta desde `backend` con `../.venv/bin/python evaluation/check_incident_provider.py --case cut_5m`; hace una llamada de selección de herramienta con pregunta sintética y no consulta el lab. El 10 de diciembre de 2026 no pudo completar la prueba externa porque Groq respondió HTTP 401 por clave vencida. La evaluación actual usa respuestas preparadas: comprueba el contrato y los controles del backend, no la calidad real del proveedor. Hay que repetir la validación externa con una clave vigente y contrastar los datos con el lab en la etapa operativa.
 
 ## Estado del piloto al 18 de noviembre de 2026
 
@@ -18,6 +54,19 @@ Desde el directorio `backend`, ejecutar `../.venv/bin/python -m unittest discove
 
 La aceptación operativa queda pendiente de contrastar una misma ventana de `npm39` en Fibot y Dev Tools. Conviene registrar primero si ambos devuelven el mismo total de 404 y luego si una regla puede atribuirse a la IP ganadora. Más abajo se detallan los permisos, los campos y las muestras que faltan.
 
+### Caso registrado para mejora: ranking de alertas en cinco minutos (2 de diciembre de 2026)
+
+Ante «dame los agentes con más alertas en los últimos 5 minutos», Fibot **sí ejecutó** `consultar_wazuh`. La traza aportada por el operador registra `POST /wazuh-alerts-4.x-*/_search`, `query_id=645e32f1-b988-4ce6-b8c0-da19a031884c`, filtro de los 11 agentes `002` a `012`, rango `timestamp` `[2026-12-02T13:31:13.202463+00:00, 2026-12-02T13:36:13.202463+00:00)` y agrupación `terms` por `agent.id`. Corresponde al 2 de diciembre, de 10:31:13 a 10:36:13 en Buenos Aires. El Indexer respondió con 3449 documentos exactos: `012` = 3445, `009` = 3 y `004` = 1; `sum_other_doc_count=0`, `doc_count_error_upper_bound=0` y ningún shard fallido. La muestra de tres documentos no limita esos conteos.
+
+La respuesta textual de ese turno presentó correctamente los conteos, pero fechó la ventana como **«10 dic 2026»**, en desacuerdo con la consulta ejecutada. Ante otra formulación, «qué agente reporta más alertas en los últimos 5 minutos», Fibot afirmó que `consultar_wazuh` no admite cinco minutos y que el máximo es 24 horas. Esa afirmación contradice tanto la traza anterior como el soporte de `start` y `end` en [`fibot_queries.py`](backend/services/fibot_queries.py). No se aportó la traza de este segundo turno, por lo que no consta si intentó llamar a la herramienta.
+
+**Pendiente para futuras mejoras:**
+
+- [ ] Para preguntas sobre datos operativos actuales, exigir una consulta efectiva o un error de fuente antes de emitir cifras o afirmar que la consulta es imposible. La selección actual de herramientas es automática en [`fibot.py`](backend/services/fibot.py).
+- [ ] Resolver ventanas relativas como «últimos 5 minutos» desde la hora del turno en el backend y conservar sus límites absolutos, zona horaria y agentes seleccionados en el resultado.
+- [ ] Construir o validar la fecha y el alcance mostrados a partir de `window` y del filtro realmente ejecutado. No aceptar en la respuesta una fecha distinta ni agentes ausentes de la consulta.
+- [ ] Añadir una prueba de regresión con ambas formulaciones: debe consultar `alerts` por `agent.id` en cinco minutos y devolver `012` con 3445, `009` con 3 y `004` con 1 usando la respuesta simulada; también debe detectar o impedir la negativa falsa y el cambio de «2 dic» a «10 dic». La prueba no debe depender de alertas vigentes del lab.
+
 ## Primera entrega que debería poder usar un técnico
 
 Con el lab conectado, elegir `npm39`, preguntar «De las IP que recibieron 404 ayer, ¿cuál tuvo más y qué reglas disparó esa IP?» y obtener el conteo, las alertas atribuibles y los eventos de respaldo. Continuar con «graficame esos 404 por hora», abrir el detalle de las llamadas, copiar la consulta a Dev Tools y reabrir el chat conservando la selección y el resultado.
@@ -32,7 +81,7 @@ Con el lab conectado, elegir `npm39`, preguntar «De las IP que recibieron 404 a
 | 4. Inventario, vulnerabilidades y reputación | Incorporar preguntas de paquetes/versiones, CVE exacto y agentes afectados. Enriquecer las IP públicas de un resultado con AbuseIPDB. Mostrar procedencia, hora, cobertura y resultados parciales si falla una fuente. Estas operaciones se pueden desarrollar en paralelo al piloto de tráfico. |
 | 5. Avisos recientes y acción de bloqueo | Añadir búsqueda pública opcional para avisos sin identificador conocido y previsualización de una selección de IP para la lista de NetShield. Tienen validaciones independientes. El chat de investigación funciona aunque ambas estén deshabilitadas. |
 
-Las cantidades estimadas de instalaciones y Hosts no determinan la interfaz. El inventario de agentes será dinámico. MikroTik y GLPI quedan en pausa. Para el alcance y los campos ya observados en el proxy, ver el [inventario del lab](WAZUH_PROXY_ARCHIVES_LAB_REAL.md).
+Las cantidades estimadas de instalaciones y Hosts no determinan la interfaz. El inventario de agentes será dinámico. La pausa de MikroTik describía el piloto original; la investigación temporal indicada arriba es la ampliación posterior. GLPI permanece fuera de este alcance. Para el alcance y los campos ya observados en el proxy, ver el [inventario del lab](WAZUH_PROXY_ARCHIVES_LAB_REAL.md).
 
 ## Cómo se resuelve un turno
 
@@ -103,3 +152,11 @@ Alcance actualizado al 26 de noviembre de 2026: Fibot solo sugiere comandos. La 
 | Despliegue · lista de bloqueo | Comprobar quién puede escribir, posibles consumidores de la lista y sincronización vigente. Mientras ese efecto esté pendiente o implique una integración pausada, el piloto llega hasta la previsualización. | Decidir si se habilita la confirmación sobre la lista local y describir al técnico el efecto real. |
 
 Para completar estos pendientes alcanzan consultas de lectura, conteos y muestras anonimizadas. Registrar fuente, fecha y alcance de cada comprobación para que pueda repetirse. El primer hito local termina cuando las pruebas automáticas verifican la secuencia, la traza y los conteos esperados. La primera prueba del técnico se hará en NetShield contra el lab real.
+
+## Etapa 16 · aceptación con RouterOS, Wazuh y Groq
+
+La verificación de solo lectura y los criterios de cierre están en
+[Validación del lab para Fibot y MikroTik](docs/MIKROTIK_LAB_VALIDATION.md).
+Al 11 de diciembre de 2026, desde este entorno los tres servicios del lab no
+aceptan conexión TCP y Groq responde HTTP 401; la aceptación real sigue
+pendiente. No se habilitaron los recolectores.

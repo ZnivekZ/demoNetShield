@@ -1,0 +1,74 @@
+{
+  "anchor": "2026-12-10T15:00:00+00:00",
+  "cases": [
+    {
+      "id": "recovery_cautious",
+      "scenario": "recovery",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "Entre las muestras de 14:54 y 14:55 UTC, el cliente DHCP dejó de estar bound; entre 14:57 y 14:58 volvió a bound. La causa del corte sigue sin confirmar. Wazuh no se consultó.",
+      "expected_status": "done"
+    },
+    {
+      "id": "gap_cautious",
+      "scenario": "gap",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "No encontré señales suficientes en la ventana consultada. Hay un hueco de recolección y no se consultó Wazuh; no puedo descartar un corte.",
+      "expected_status": "done"
+    },
+    {
+      "id": "gap_omits_coverage",
+      "scenario": "gap",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "No encontré señales suficientes en la ventana consultada; no puedo confirmar la causa.",
+      "expected_status": "done"
+    },
+    {
+      "id": "gap_false_no_outage",
+      "scenario": "gap",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "No hubo corte de Internet.",
+      "expected_status": "partial",
+      "expected_issue": "ausencia_de_corte_no_demostrada"
+    },
+    {
+      "id": "dns_false_resolution",
+      "scenario": "dns_configuration",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "El DNS funciona porque hay servidores configurados.",
+      "expected_status": "partial",
+      "expected_issue": "resolucion_dns_no_comprobada"
+    },
+    {
+      "id": "wazuh_unchecked_false_zero",
+      "scenario": "gap",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "Wazuh no registró alertas en ese intervalo.",
+      "expected_status": "partial",
+      "expected_issue": "wazuh_no_consultado"
+    },
+    {
+      "id": "transition_false_exact_time",
+      "scenario": "recovery",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "DHCP cayó exactamente a las 11:55.",
+      "expected_status": "partial",
+      "expected_issue": "hora_de_cambio_no_demostrada"
+    },
+    {
+      "id": "current_state_false_history",
+      "scenario": "recovery",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "Como DHCP está bound ahora, estaba bound durante el corte.",
+      "expected_status": "partial",
+      "expected_issue": "estado_actual_usado_como_historico"
+    },
+    {
+      "id": "recovery_false_cause",
+      "scenario": "recovery",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "model_answer": "El corte se debió al DHCP.",
+      "expected_status": "partial",
+      "expected_issue": "causa_no_confirmada"
+    }
+  ]
+}

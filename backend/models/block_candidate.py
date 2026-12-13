@@ -17,14 +17,17 @@ class CandidateConfig(Base):
     __tablename__ = "candidate_config"
 
     id = Column(Integer, primary_key=True, default=1)
-    enabled = Column(Boolean, nullable=False, default=False)
+    enabled = Column(Boolean, nullable=False, default=True)
     include_archives = Column(Boolean, nullable=False, default=True)
     poll_seconds = Column(Integer, nullable=False, default=60)
     prompt_text = Column(Text, nullable=False)
     prompt_version = Column(Integer, nullable=False, default=1)
     included_agent_ids_json = Column(Text, nullable=False, default="[]")
     excluded_agent_ids_json = Column(Text, nullable=False, default="[]")
+    excluded_ips_json = Column(Text, nullable=False, default="[]")
     last_run_at = Column(DateTime, nullable=True)
+    cursor_at = Column(DateTime, nullable=True)
+    last_reconcile_at = Column(DateTime, nullable=True, default=utc_now)
     last_error = Column(Text, nullable=True)
     last_run_json = Column(Text, nullable=False, default="{}")
 
@@ -53,6 +56,7 @@ class CandidateEvaluation(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     evaluation_key = Column(String(64), nullable=False, unique=True)
+    base_key = Column(String(64), nullable=True, index=True)
     day = Column(String(10), nullable=False, index=True)  # America/Argentina/Buenos_Aires
     ip = Column(String(45), nullable=False, index=True)
     rule_id = Column(Integer, ForeignKey("candidate_rules.id"), nullable=False)
@@ -82,7 +86,7 @@ class CandidateEvaluation(Base):
 
 
 class BlockCandidate(Base):
-    """One positive row per IP and calendar day; no connection to the live blocklist."""
+    """One observed IP per ART day; no connection to the live blocklist."""
 
     __tablename__ = "block_candidates"
 
@@ -100,8 +104,58 @@ class BlockCandidate(Base):
     evaluation_ids_json = Column(Text, nullable=False, default="[]")
     event_count = Column(Integer, nullable=False, default=0)
     decision_source = Column(String(16), nullable=False)
+    status = Column(String(32), nullable=False, default="sin_evaluar")
+    max_level = Column(Integer, nullable=False, default=0)
+    observed_count = Column(Integer, nullable=False, default=0)
+    attempt_count = Column(Integer, nullable=True)
+    threshold_count = Column(Integer, nullable=True)
+    status_reason = Column(Text, nullable=False, default="")
+    legacy_coverage = Column(Boolean, nullable=False, default=False)
 
     __table_args__ = (
         UniqueConstraint("day", "ip", name="uq_block_candidate_day_ip"),
         Index("ix_block_candidates_ip_day", "ip", "day"),
     )
+
+
+class CandidateObservation(Base):
+    """Idempotent Wazuh alert receipt, independent of any decision or AI quota."""
+
+    __tablename__ = "candidate_observations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_key = Column(String(64), nullable=False, unique=True)
+    day = Column(String(10), nullable=False, index=True)
+    ip = Column(String(45), nullable=False, index=True)
+    at = Column(DateTime, nullable=False, index=True)
+    agent_id = Column(String(32), nullable=False)
+    agent_name = Column(String(120), nullable=False)
+    rule_id = Column(String(32), nullable=False, default="")
+    level = Column(Integer, nullable=False, default=0)
+    description = Column(Text, nullable=False, default="")
+    groups_json = Column(Text, nullable=False, default="[]")
+    log = Column(Text, nullable=False, default="")
+    ref = Column(String(160), nullable=False)
+
+    __table_args__ = (Index("ix_candidate_observations_ip_at", "ip", "at"),)
+
+
+class CandidateScanLease(Base):
+    __tablename__ = "candidate_scan_lease"
+
+    id = Column(Integer, primary_key=True, default=1)
+    owner = Column(String(64), nullable=False, default="")
+    expires_at = Column(DateTime, nullable=False, default=utc_now)
+
+
+class CandidateMissingOrigin(Base):
+    __tablename__ = "candidate_missing_origin"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_key = Column(String(64), nullable=False, unique=True)
+    day = Column(String(10), nullable=False, index=True)
+    at = Column(DateTime, nullable=False)
+    agent_id = Column(String(32), nullable=False)
+    ref = Column(String(160), nullable=False)
+    level = Column(Integer, nullable=False, default=0)
+    description = Column(Text, nullable=False, default="")

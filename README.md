@@ -742,6 +742,9 @@ postman/NetShield.postman_collection.json
 | Documento | Descripción |
 |-----------|-------------|
 | [`CONTEXT.md`](CONTEXT.md) | Contexto técnico completo: stack, infraestructura de lab, convenciones de código, estado detallado |
+| [`docs/FIBOT_GUIA_COMPLETA.md`](docs/FIBOT_GUIA_COMPLETA.md) | Fibot completo: arquitectura, fuentes, RAG, MikroTik, Wazuh, casos de uso, diagramas y estado de validación |
+| [`PLAN_FIBOT_EVOLUCION.md`](PLAN_FIBOT_EVOLUCION.md) | Capacidades de imágenes, memoria, cuotas y seguimiento automático de IP; criterios de validación del laboratorio |
+| [`CANDIDATAS_BLOQUEO.md`](CANDIDATAS_BLOQUEO.md) | Ingesta automática y clasificación de IP observadas en alertas Wazuh |
 | [`docs/`](docs/) | Diagramas de arquitectura, índice de rutas, documentación por módulo |
 | [`backend/.env.example`](backend/.env.example) | Variables de entorno del backend con descripción |
 

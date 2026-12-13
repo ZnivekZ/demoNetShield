@@ -55,6 +55,7 @@ import { AgentDetailPage as WazuhAgentDetailPage } from './components/wazuh/Agen
 import DigestPage from './components/digest/DigestPage';
 import AiDiagnosisPage from './components/diagnosis/AiDiagnosisPage';
 import FibotWorkspace from './components/fibot/FibotWorkspace';
+import RecolectorPage from './components/recolector/RecolectorPage';
 // DHCP
 // Admin
 import UsersManagementPage from './components/admin/UsersManagementPage';
@@ -101,6 +102,7 @@ export default function App() {
               {/* Infrastructure */}
               <Route path="/network" element={<NetworkPage />} />
               <Route path="/network/activity" element={<NetworkActivityPage />} />
+              <Route path="/recolector" element={<RecolectorPage />} />
               <Route path="/firewall" element={<FirewallPage />} />
 
               {/* Tools */}

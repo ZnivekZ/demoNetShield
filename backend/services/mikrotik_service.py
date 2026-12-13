@@ -30,9 +30,14 @@ import structlog
 
 from config import get_settings
 from services import routeros_compat  # noqa: F401  # parchea la decodificación latin-1/cp1252
+from services.mikrotik_read_catalog import resolve_read_path
 from services.resilience import make_resilience
 
 logger = structlog.get_logger(__name__)
+
+
+def _routeros_true(value: Any) -> bool:
+    return str(value).lower() in ("true", "yes", "1")
 
 
 def _connection_endpoint(address: Any, port: Any = None) -> tuple[str, str]:
@@ -298,13 +303,13 @@ class MikroTikService:
 
     # ── Public API Methods ────────────────────────────────────────
 
-    async def get_interfaces(self) -> list[dict]:
+    async def get_interfaces(self, name: str | None = None) -> list[dict]:
         """
         Get all network interfaces with status.
         Returns: list of interface dicts with name, type, running, rx/tx bytes.
         """
         try:
-            interfaces = await self._api_call("/interface")
+            interfaces = await self._api_call("/interface", **({"name": name} if name else {}))
             result = []
             for iface in interfaces:
                 result.append({
@@ -363,10 +368,11 @@ class MikroTikService:
             logger.error("mikrotik_get_connections_failed", error=str(e))
             raise
 
-    async def get_arp_table(self) -> list[dict]:
+    async def get_arp_table(self, ip: str | None = None, mac: str | None = None) -> list[dict]:
         """Get the ARP table."""
         try:
-            entries = await self._api_call("/ip/arp")
+            filters = {key: value for key, value in (("address", ip), ("mac-address", mac)) if value}
+            entries = await self._api_call("/ip/arp", **filters)
             result = []
             for entry in entries:
                 result.append({
@@ -456,10 +462,14 @@ class MikroTikService:
             logger.error("mikrotik_get_firewall_rules_failed", error=str(e))
             raise
 
+    async def get_log_snapshot(self) -> list[dict]:
+        """Read the full currently available RouterOS log buffer."""
+        return await self._api_call("/log")
+
     async def get_logs(self, limit: int = 50) -> list[dict]:
         """Get recent system logs from RouterOS."""
         try:
-            logs = await self._api_call("/log")
+            logs = await self.get_log_snapshot()
             result = []
             for log in logs[-limit:]:
                 result.append({
@@ -778,6 +788,50 @@ class MikroTikService:
             logger.error("mikrotik_get_dns_static_failed", error=str(e))
             raise
 
+    async def get_dhcp_clients(self) -> list[dict]:
+        """Current WAN DHCP client state, without client identifiers or credentials."""
+        entries = await self._api_call("/ip/dhcp-client")
+        return [{
+            "interface": entry.get("interface", ""),
+            "status": entry.get("status", ""),
+            "address": entry.get("address", ""),
+            "gateway": entry.get("gateway", ""),
+            "dhcp_server": entry.get("dhcp-server", ""),
+            "expires_after": entry.get("expires-after", ""),
+            "primary_dns": entry.get("primary-dns", ""),
+            "secondary_dns": entry.get("secondary-dns", ""),
+            "disabled": _routeros_true(entry.get("disabled")),
+            "add_default_route": _routeros_true(entry.get("add-default-route")),
+            "use_peer_dns": _routeros_true(entry.get("use-peer-dns")),
+        } for entry in entries]
+
+    async def get_pppoe_clients(self) -> list[dict]:
+        """Current PPPoE client state; never expose user, password or peer secrets."""
+        entries = await self._api_call("/interface/pppoe-client")
+        return [{
+            "name": entry.get("name", ""),
+            "interface": entry.get("interface", ""),
+            "status": entry.get("status", ""),
+            "running": _routeros_true(entry.get("running")),
+            "disabled": _routeros_true(entry.get("disabled")),
+            "add_default_route": _routeros_true(entry.get("add-default-route")),
+            "use_peer_dns": _routeros_true(entry.get("use-peer-dns")),
+        } for entry in entries]
+
+    async def get_dns_settings(self) -> dict:
+        """DNS configuration snapshot, without exposing the raw DoH URL."""
+        entries = await self._api_call("/ip/dns")
+        if not entries:
+            return {}
+        entry = entries[0]
+        return {
+            "servers": entry.get("servers", ""),
+            "dynamic_servers": entry.get("dynamic-servers", ""),
+            "doh_enabled": bool(entry.get("use-doh-server")),
+            "verify_doh_cert": _routeros_true(entry.get("verify-doh-cert")),
+            "allow_remote_requests": _routeros_true(entry.get("allow-remote-requests")),
+        }
+
     # ── DHCP Methods ──────────────────────────────────────────────────────────
 
     async def get_dhcp_servers(self) -> list[dict]:
@@ -803,11 +857,13 @@ class MikroTikService:
             logger.error("mikrotik_get_dhcp_servers_failed", error=str(e))
             raise
 
-    async def get_dhcp_leases(self, server: str | None = None) -> list[dict]:
+    async def get_dhcp_leases(self, server: str | None = None, ip: str | None = None,
+                              mac: str | None = None) -> list[dict]:
         """[DHCP] Get all DHCP leases (dynamic + static). Resource: /ip/dhcp-server/lease"""
 
         try:
-            entries = await self._api_call("/ip/dhcp-server/lease")
+            filters = {key: value for key, value in (("address", ip), ("mac-address", mac)) if value}
+            entries = await self._api_call("/ip/dhcp-server/lease", **filters)
             result = []
             for e in entries:
                 if server and e.get("server") != server:
@@ -993,48 +1049,7 @@ class MikroTikService:
         [MikroTik API] Execute a read-only (print) command.
         SECURITY: Only 'print' is allowed. Destructive commands are blocked.
         """
-        # Whitelist of allowed paths (read-only)
-        allowed_paths = [
-            "/ip/address",
-            "/ip/route",
-            "/ip/arp",
-            "/ip/dns/static",
-            "/ip/dns/cache",
-            "/ip/firewall/filter",
-            "/ip/firewall/nat",
-            "/ip/firewall/mangle",
-            "/ip/firewall/address-list",
-            "/ip/firewall/connection",
-            "/ip/dhcp-server",
-            "/ip/dhcp-server/lease",
-            "/ip/dhcp-server/network",
-            "/ip/dhcp-server/alert",
-            "/ip/dhcp-server/option",
-            "/ip/pool",
-            "/interface",
-            "/interface/vlan",
-            "/interface/bridge",
-            "/interface/bridge/port",
-            "/interface/bridge/vlan",
-            "/system/resource",
-            "/system/identity",
-            "/system/clock",
-            "/system/routerboard",
-            "/log",
-            "/queue/simple",
-            "/routing/ospf/neighbor",
-        ]
-
-        # Normalize path
-        clean_path = path.strip().rstrip("/")
-        if not clean_path.startswith("/"):
-            clean_path = f"/{clean_path}"
-
-        if clean_path not in allowed_paths:
-            raise ValueError(
-                f"Path '{clean_path}' is not in the whitelist of allowed read-only commands. "
-                f"Allowed: {', '.join(allowed_paths)}"
-            )
+        clean_path = resolve_read_path(path).path
 
         try:
             result = await self._api_call(clean_path, command="print")
@@ -1084,14 +1099,14 @@ class MikroTikService:
 
     # ── Network Topology ─────────────────────────────────────────────────────
 
-    async def get_routes(self) -> list[dict]:
+    async def get_routes(self, destination: str | None = None) -> list[dict]:
         """
         [MikroTik API] Get routing table (static + dynamic).
         Resource: /ip/route
         """
 
         try:
-            entries = await self._api_call("/ip/route")
+            entries = await self._api_call("/ip/route", **({"dst-address": destination} if destination else {}))
             result = []
             for e in entries:
                 result.append({

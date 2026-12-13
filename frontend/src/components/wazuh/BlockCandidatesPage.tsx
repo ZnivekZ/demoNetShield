@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CalendarDays, RefreshCw, Save, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { candidateApi } from '../../services/candidateApi';
@@ -25,35 +25,52 @@ export default function BlockCandidatesPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'daily' | 'rules' | 'config'>('daily');
   const [day, setDay] = useState(todayART);
+  const [page, setPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [agentFilter, setAgentFilter] = useState('');
+  const [minLevelFilter, setMinLevelFilter] = useState('');
+  const previousToday = useRef(todayART());
   const [ip, setIp] = useState<string | null>(null);
   const [ipSearch, setIpSearch] = useState('');
   const [evaluationId, setEvaluationId] = useState<number | null>(null);
-  const [prompt, setPrompt] = useState('');
-  const [pollSeconds, setPollSeconds] = useState(60);
-  const [includedAgents, setIncludedAgents] = useState('');
-  const [excludedAgents, setExcludedAgents] = useState('');
+  const [promptInput, setPrompt] = useState<string | null>(null);
+  const [pollSecondsInput, setPollSeconds] = useState<number | null>(null);
+  const [includedAgentsInput, setIncludedAgents] = useState<string | null>(null);
+  const [excludedAgentsInput, setExcludedAgents] = useState<string | null>(null);
+  const [excludedIpsInput, setExcludedIps] = useState<string | null>(null);
   const [editingRule, setEditingRule] = useState<number | null>(null);
   const [ruleDraft, setRuleDraft] = useState<CandidateRuleInput>(emptyRule);
   const [ruleIdsText, setRuleIdsText] = useState('');
   const [formMessage, setFormMessage] = useState('');
 
-  const config = useQuery({ queryKey: ['candidates', 'config'], queryFn: candidateApi.config });
-  const days = useQuery({ queryKey: ['candidates', 'days'], queryFn: candidateApi.days });
-  const daily = useQuery({ queryKey: ['candidates', 'daily', day], queryFn: () => candidateApi.daily(day) });
+  const config = useQuery({ queryKey: ['candidates', 'config'], queryFn: candidateApi.config, refetchInterval: 15_000 });
+  const days = useQuery({ queryKey: ['candidates', 'days'], queryFn: candidateApi.days, refetchInterval: 15_000 });
+  const daily = useQuery({ queryKey: ['candidates', 'daily', day, page, statusFilter, agentFilter, minLevelFilter],
+    queryFn: () => candidateApi.daily(day, page, statusFilter, agentFilter, minLevelFilter), refetchInterval: 15_000 });
   const rules = useQuery({ queryKey: ['candidates', 'rules'], queryFn: candidateApi.rules });
-  const history = useQuery({ queryKey: ['candidates', 'history', ip], queryFn: () => candidateApi.history(ip!), enabled: !!ip });
+  const history = useQuery({ queryKey: ['candidates', 'history', ip], queryFn: () => candidateApi.history(ip!), enabled: !!ip, refetchInterval: 15_000 });
   const evaluation = useQuery({ queryKey: ['candidates', 'evaluation', evaluationId], queryFn: () => candidateApi.evaluation(evaluationId!), enabled: evaluationId !== null });
   const scanStatus = useQuery({ queryKey: ['candidates', 'scan-status'], queryFn: candidateApi.scanStatus, refetchInterval: 5000 });
   const sources = useQuery({ queryKey: ['candidates', 'sources'], queryFn: candidateApi.sources, refetchInterval: 30_000 });
+  const missing = useQuery({ queryKey: ['candidates', 'missing-origin', day], queryFn: () => candidateApi.missingOrigin(day), refetchInterval: 15_000 });
+  const prompt = promptInput ?? config.data?.prompt_text ?? '';
+  const pollSeconds = pollSecondsInput ?? config.data?.poll_seconds ?? 60;
+  const includedAgents = includedAgentsInput ?? config.data?.included_agent_ids.join(', ') ?? '';
+  const excludedAgents = excludedAgentsInput ?? config.data?.excluded_agent_ids.join(', ') ?? '';
+  const excludedIps = excludedIpsInput ?? config.data?.excluded_ips.join(', ') ?? '';
 
   useEffect(() => {
-    if (config.data) {
-      setPrompt(config.data.prompt_text);
-      setPollSeconds(config.data.poll_seconds);
-      setIncludedAgents(config.data.included_agent_ids.join(', '));
-      setExcludedAgents(config.data.excluded_agent_ids.join(', '));
-    }
-  }, [config.data]);
+    const timer = window.setInterval(() => {
+      const today = todayART();
+      if (today !== previousToday.current) {
+        const yesterday = previousToday.current;
+        previousToday.current = today;
+        setDay(current => current === yesterday ? today : current);
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     if (!scanStatus.data?.running && scanStatus.data?.result) {
       void qc.invalidateQueries({ queryKey: ['candidates', 'daily'] });
@@ -109,12 +126,15 @@ export default function BlockCandidatesPage() {
           </div>)}</div>
           {sources.isLoading && <p className="text-xs text-surface-400">Consultando el Indexer…</p>}
           {sources.isError && <p className="text-xs text-red-400">No se pudo consultar el estado de las fuentes.</p>}
-          <p className="text-xs text-surface-500">Estos conteos muestran logs recibidos; la tabla de abajo solo contiene IP con decisión SI.</p>
+          <p className="text-xs text-surface-500">Cada IP de origen reconocible en alertas aparece automáticamente, aunque esté bajo el umbral. Última sincronización: {formatTime(config.data?.cursor_at)}.</p>
+          {typeof config.data?.last_run?.backlog_seconds === 'number' && Number(config.data.last_run.backlog_seconds) > 60 && <p className="text-xs text-amber-300">Recuperando eventos atrasados: {Math.ceil(Number(config.data.last_run.backlog_seconds)/60)} minutos de atraso estimado.</p>}
+          {!!missing.data?.count && <details className="text-xs text-amber-300"><summary>{missing.data.count} alertas del día sin IP de origen identificable</summary><div className="mt-2 max-h-32 overflow-auto">{missing.data.examples.map(item=><p key={item.ref}>{formatTime(item.at)} · agente {item.agent_id} · nivel {item.level} · {item.description} · ref {item.ref}</p>)}</div></details>}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className="text-sm">Día <input type="date" value={day} max={todayART()} onChange={event => { setDay(event.target.value); setIp(null); setEvaluationId(null); }} className="ml-2 bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-surface-100" /></label>
-          <button onClick={() => scan.mutate()} disabled={scan.isPending || scanStatus.data?.running} className="flex items-center gap-2 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 rounded-lg px-4 py-2 text-sm"><RefreshCw size={15} /> Analizar día</button>
-          <button onClick={() => quickScan.mutate()} disabled={quickScan.isPending || scanStatus.data?.running} className="border border-brand-500 text-brand-300 rounded-lg px-4 py-2 text-sm disabled:opacity-50">Probar últimos 20 min</button>
+          <label className="text-sm">Día <input type="date" value={day} max={todayART()} onChange={event => { setDay(event.target.value); setPage(1); setIp(null); setEvaluationId(null); }} className="ml-2 bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-surface-100" /></label>
+          <select aria-label="Filtrar por estado" value={statusFilter} onChange={event => {setStatusFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm"><option value="">Todos los estados</option>{[['sin_evaluar','Sin evaluar'],['bajo_umbral','Bajo umbral'],['sin_regla','Sin regla'],['pendiente_revision','Pendiente'],['no_recomendada','No recomendada'],['cumple_criterio','Cumple criterio'],['excluida','Excluida']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+          <input aria-label="Filtrar por agente" placeholder="ID de agente" value={agentFilter} onChange={event => {setAgentFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm w-28"/>
+          <input aria-label="Nivel mínimo" type="number" min="0" max="16" placeholder="Nivel ≥" value={minLevelFilter} onChange={event => {setMinLevelFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm w-24"/>
           {scanStatus.data?.running && <span className="text-sm text-brand-300">Analizando eventos…</span>}
           {scanStatus.data?.error && <span className="text-sm text-red-400">{scanStatus.data.error}</span>}
           <form onSubmit={event => { event.preventDefault(); setIp(ipSearch.trim()); setEvaluationId(null); }} className="flex gap-2 ml-auto">
@@ -124,25 +144,28 @@ export default function BlockCandidatesPage() {
         </div>
         {config.data?.last_error && <p className="text-sm text-red-400">Último análisis falló: {config.data.last_error}</p>}
         {Array.isArray(config.data?.last_run?.warnings) && (config.data.last_run.warnings as string[]).map(warning => <p key={warning} className="text-sm text-amber-300">{warning}</p>)}
-        <div className="flex flex-wrap gap-2 text-xs">{days.data?.slice(0, 30).map(item => <button key={item.day} onClick={() => setDay(item.day)} className={`px-3 py-1.5 rounded-full border ${day === item.day ? 'border-brand-400 text-brand-300' : 'border-surface-700 text-surface-400'}`}>{item.day} · {item.count}</button>)}</div>
+        <div className="flex flex-wrap gap-2 text-xs">{days.data?.slice(0, 30).map(item => <button key={item.day} onClick={() => {setDay(item.day);setPage(1);}} className={`px-3 py-1.5 rounded-full border ${day === item.day ? 'border-brand-400 text-brand-300' : 'border-surface-700 text-surface-400'}`}>{item.day} · {item.count}</button>)}</div>
         <div className="bg-surface-900 border border-surface-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm"><thead className="text-surface-400 text-left bg-surface-800/50"><tr>{['IP', 'Primera / última hora', 'Motivos', 'Agentes', 'Origen', 'Eventos/ventana', 'Reincidencia'].map(label => <th key={label} className="p-3 font-medium">{label}</th>)}</tr></thead>
+          <table className="w-full text-sm"><thead className="text-surface-400 text-left bg-surface-800/50"><tr>{['IP', 'Estado', 'Primera / última hora', 'Motivos', 'Agentes', 'Origen', 'Alertas / intentos', 'Reincidencia'].map(label => <th key={label} className="p-3 font-medium">{label}</th>)}</tr></thead>
             <tbody>{daily.data?.map(row => <tr key={row.id} className="border-t border-surface-800 hover:bg-surface-800/40 cursor-pointer" onClick={() => { setIp(row.ip); setEvaluationId(null); }}>
-              <td className="p-3 font-mono text-brand-300">{row.ip}</td><td className="p-3 whitespace-nowrap">{formatTime(row.first_seen)}<br />{formatTime(row.last_seen)}</td>
-              <td className="p-3 min-w-[250px]">{row.reasons.join('; ')}</td><td className="p-3">{row.agent_names.join(', ')}</td>
-              <td className="p-3">{row.decision_source === 'automatic+ai' ? 'Automático + IA' : row.decision_source === 'ai' ? 'IA' : 'Automático'}<br /><span className="text-xs text-surface-500">{row.sources.join(', ')}</span></td>
-              <td className="p-3">{row.event_count}</td><td className="p-3">{row.days_seen} día(s)</td>
+              <td className="p-3 font-mono text-brand-300">{row.ip}</td>
+              <td className="p-3 min-w-[180px]"><span className={`inline-block rounded px-2 py-1 text-xs ${row.status === 'cumple_criterio' ? 'bg-red-900 text-red-200' : row.status === 'bajo_umbral' ? 'bg-amber-900 text-amber-200' : 'bg-surface-700 text-surface-200'}`}>{({ sin_evaluar: 'Sin evaluar', bajo_umbral: 'Bajo umbral', sin_regla: 'Sin regla aplicable', pendiente_revision: 'Pendiente de revisión', no_recomendada: 'No recomendada', cumple_criterio: 'Cumple criterio', excluida: 'Excluida de bloqueo' } as Record<string, string>)[row.status] || row.status}</span>{row.legacy_coverage && <span className="ml-1 text-xs text-amber-300">Histórico parcial</span>}<div className="text-xs text-surface-400 mt-1">{row.status_reason}</div></td>
+              <td className="p-3 whitespace-nowrap">{formatTime(row.first_seen)}<br />{formatTime(row.last_seen)}</td>
+              <td className="p-3 min-w-[250px]">{row.reasons.join('; ') || '—'}</td><td className="p-3">{row.agent_names.join(', ')}</td>
+              <td className="p-3">{row.decision_source === 'observation' ? 'Alerta Wazuh' : row.decision_source === 'automatic+ai' ? 'Automático + IA' : row.decision_source === 'ai' ? 'IA' : 'Automático'}<br /><span className="text-xs text-surface-500">{row.sources.join(', ')}</span></td>
+              <td className="p-3">{row.observed_count} alertas<br />{row.attempt_count === null ? 'Intentos sin confirmar' : `${row.attempt_count}${row.threshold_count ? `/${row.threshold_count}` : ''} intentos`}<br /><span className="text-xs text-surface-500">Nivel máximo {row.max_level}</span></td><td className="p-3">{row.days_seen} día(s)</td>
             </tr>)}</tbody></table>
           {daily.isLoading && <p className="p-4 text-sm text-surface-400">Cargando…</p>}
           {daily.isError && <p className="p-4 text-sm text-red-400">No se pudo cargar el día.</p>}
-          {daily.data?.length === 0 && <p className="p-4 text-sm text-surface-400">No hay IP con decisión SI para este día. Podés analizarlo manualmente.</p>}
+          {daily.data?.length === 0 && <p className="p-4 text-sm text-surface-400">No hay IP observadas para este día. Revisá el estado de recepción y sincronización.</p>}
         </div>
+        <div className="flex items-center gap-3 text-sm"><button disabled={page <= 1} onClick={()=>setPage(value=>value-1)} className="border border-surface-700 rounded px-3 py-1 disabled:opacity-40">Anterior</button><span>Página {page}</span><button disabled={(daily.data?.length ?? 0) < 100} onClick={()=>setPage(value=>value+1)} className="border border-surface-700 rounded px-3 py-1 disabled:opacity-40">Siguiente</button></div>
         {ip && <div className="bg-surface-900 border border-surface-800 rounded-xl p-5 space-y-4">
           <div className="flex justify-between"><h2 className="text-lg font-semibold">Historial de {ip}</h2><button onClick={() => { setIp(null); setEvaluationId(null); }} className="text-sm text-surface-400">Cerrar</button></div>
-          <p className="text-sm text-surface-400">{history.data?.days_seen ?? '…'} días con decisión SI. Se conservan también las evaluaciones NO.</p>
+          <p className="text-sm text-surface-400">{history.data?.days_seen ?? '…'} días con observaciones. Se conservan también las evaluaciones sin recomendación.</p>
           {history.isError && <p className="text-sm text-red-400">IP inválida o no se pudo cargar el historial.</p>}
           <div className="space-y-2">{history.data?.evaluations.map(item => <button key={item.id} onClick={() => setEvaluationId(item.id)} className={`w-full text-left border rounded-lg p-3 text-sm ${evaluationId === item.id ? 'border-brand-400' : 'border-surface-700'}`}>
-            <span className={item.decision === 'SI' ? 'text-green-400 font-bold' : 'text-surface-400 font-bold'}>{item.decision}</span> · {item.day} · {formatTime(item.decided_at)} · {item.rule_name} · {item.decision_source === 'ai' ? 'IA' : item.decision_source === 'fallback' ? 'NO técnico' : 'Automático'}<br /><span className="text-surface-300">{item.reason}</span>
+            <span className={item.decision === 'SI' ? 'text-green-400 font-bold' : 'text-surface-400 font-bold'}>{item.decision_source === 'fallback' ? 'PENDIENTE' : item.decision}</span> · {item.day} · {formatTime(item.decided_at)} · {item.rule_name} · {item.decision_source === 'ai' ? 'IA' : item.decision_source === 'fallback' ? 'IA no disponible' : 'Automático'}<br /><span className="text-surface-300">{item.reason}</span>
           </button>)}</div>
           {evaluation.data && <div className="space-y-3 border-t border-surface-700 pt-4">
             <h3 className="font-semibold">Evaluación #{evaluation.data.id}</h3>
@@ -161,7 +184,7 @@ export default function BlockCandidatesPage() {
         <p className="text-sm text-surface-400">Las reglas se aplican a todos los agentes incluidos. Los fallos se cuentan dentro de la ventana indicada; alertas y archives del mismo evento se deduplican.</p>
         <div className="grid gap-3 md:grid-cols-2">{rules.data?.map(rule => <div key={rule.id} className="bg-surface-900 border border-surface-800 rounded-xl p-4">
           <div className="flex justify-between gap-3"><h3 className="font-medium">{rule.name}</h3><button onClick={() => edit(rule)} className="text-sm text-brand-300">Editar</button></div>
-          <p className="text-xs text-surface-400 mt-2">{rule.enabled ? 'Activa' : 'Pausada'} · {rule.category} · {rule.sources} · {rule.decision_mode === 'ai' ? 'IA' : 'Automático'} · {rule.min_count} eventos / {rule.window_minutes} min · nivel ≥{rule.min_level} · versión {rule.version}</p>
+          <p className="text-xs text-surface-400 mt-2">{rule.enabled ? 'Activa' : 'Pausada'} · {rule.category} · {rule.sources} · {rule.decision_mode === 'ai' ? 'IA' : 'Automático'} · {rule.min_count} {['ssh', 'windows', 'web'].includes(rule.category) ? 'intentos' : 'alertas'} / {rule.window_minutes} min · nivel ≥{rule.min_level} · versión {rule.version}</p>
           {rule.pattern && <p className="font-mono text-xs mt-2">{rule.pattern}</p>}
         </div>)}</div>
         <form onSubmit={event => { event.preventDefault(); setFormMessage(''); saveRule.mutate({ ...ruleDraft, rule_ids: splitAgents(ruleIdsText) }); }} className="bg-surface-900 border border-surface-800 rounded-xl p-5 space-y-4">
@@ -183,6 +206,7 @@ export default function BlockCandidatesPage() {
       </div>}
 
       {tab === 'config' && <div className="space-y-5 max-w-4xl">
+        <details className="bg-surface-900 border border-surface-800 rounded-xl p-5"><summary className="cursor-pointer text-sm">Reprocesamiento manual de diagnóstico</summary><div className="flex gap-3 mt-3"><button onClick={() => scan.mutate()} disabled={scan.isPending || scanStatus.data?.running} className="bg-brand-600 rounded-lg px-3 py-2 text-sm">Analizar día seleccionado</button><button onClick={() => quickScan.mutate()} disabled={quickScan.isPending || scanStatus.data?.running} className="border border-brand-500 rounded-lg px-3 py-2 text-sm">Probar últimos 20 min</button></div></details>
         <div className="bg-surface-900 border border-surface-800 rounded-xl p-5 space-y-4">
           <h2 className="font-semibold">Lectura automática</h2>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!config.data?.enabled} onChange={e => saveConfig.mutate({ enabled: e.target.checked })} /> Activar monitoreo periódico</label>
@@ -195,6 +219,8 @@ export default function BlockCandidatesPage() {
             <label className="text-xs">Excluir IDs de agente<input value={excludedAgents} onChange={e => setExcludedAgents(e.target.value)} className="w-full mt-1 bg-surface-950 border border-surface-700 rounded-lg p-2 text-sm" /></label>
           </div>
           <button onClick={() => saveConfig.mutate({ included_agent_ids: splitAgents(includedAgents), excluded_agent_ids: splitAgents(excludedAgents) })} className="bg-brand-600 rounded-lg px-4 py-2 text-sm">Guardar agentes</button>
+          <label className="text-xs block">Excluir IP o redes del criterio de bloqueo (siguen visibles)<input value={excludedIps} onChange={e=>setExcludedIps(e.target.value)} placeholder="192.0.2.1, 203.0.113.0/24" className="w-full mt-1 bg-surface-950 border border-surface-700 rounded-lg p-2 text-sm"/></label>
+          <button onClick={() => saveConfig.mutate({excluded_ips:splitAgents(excludedIps)})} className="border border-surface-700 rounded-lg px-3 py-2 text-sm">Guardar exclusiones de IP</button>
           <p className="text-xs text-surface-500">Última consulta: {formatTime(config.data?.last_run_at)} · {json(config.data?.last_run ?? {})}</p>
         </div>
         <div className="bg-surface-900 border border-surface-800 rounded-xl p-5 space-y-3">

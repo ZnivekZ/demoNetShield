@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateRule
+from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateMissingOrigin, CandidateRule
 from schemas.common import APIResponse
 from services.block_candidate_service import (config_dict, loads, manual_scan_status, rule_dict,
                                               probe_sources, seed, start_manual_scan)
@@ -29,6 +29,7 @@ class ConfigUpdate(BaseModel):
     prompt_text: str | None = Field(default=None, min_length=1, max_length=12000)
     included_agent_ids: list[str] | None = None
     excluded_agent_ids: list[str] | None = None
+    excluded_ips: list[str] | None = Field(default=None, max_length=1000)
 
 
 class RuleInput(BaseModel):
@@ -62,13 +63,19 @@ def candidate_dict(row: BlockCandidate) -> dict:
             "reasons": loads(row.reasons_json, []), "categories": loads(row.categories_json, []),
             "agent_ids": loads(row.agent_ids_json, []), "agent_names": loads(row.agent_names_json, []),
             "sources": loads(row.source_types_json, []), "evaluation_ids": loads(row.evaluation_ids_json, []),
-            "event_count": row.event_count, "decision_source": row.decision_source}
+            "event_count": row.event_count, "decision_source": row.decision_source,
+            "status": row.status, "status_reason": row.status_reason,
+            "max_level": row.max_level, "observed_count": row.observed_count,
+            "attempt_count": row.attempt_count, "threshold_count": row.threshold_count,
+            "legacy_coverage": row.legacy_coverage,
+            "block_execution": "none"}
 
 
 def evaluation_dict(row: CandidateEvaluation, *, detail: bool = False) -> dict:
     data = {"id": row.id, "day": row.day, "ip": row.ip, "rule_id": row.rule_id,
             "rule_name": row.rule_name, "rule_version": row.rule_version, "category": row.category,
-            "decision": "SI" if row.decision else "NO", "decision_source": row.decision_source,
+            "decision": "PENDIENTE" if row.decision_source == "fallback" else "SI" if row.decision else "NO",
+            "decision_source": row.decision_source,
             "reason": row.reason, "technical_reason": row.technical_reason,
             "first_seen": row.first_seen, "last_seen": row.last_seen, "decided_at": row.decided_at,
             "event_count": row.event_count, "agent_ids": loads(row.agent_ids_json, []),
@@ -104,10 +111,15 @@ async def update_config(item: ConfigUpdate, db: AsyncSession = Depends(get_db)) 
     for key in ("enabled", "include_archives", "poll_seconds"):
         if key in data and data[key] is not None:
             setattr(config, key, data[key])
-    for key in ("included_agent_ids", "excluded_agent_ids"):
+    for key in ("included_agent_ids", "excluded_agent_ids", "excluded_ips"):
         if key in data and data[key] is not None:
             import json
             value = [str(x).strip() for x in data[key] if str(x).strip()]
+            if key == "excluded_ips":
+                try:
+                    value = [str(ipaddress.ip_network(ip, strict=False)) for ip in value]
+                except ValueError as exc:
+                    raise HTTPException(422, "IP o red excluida inválida") from exc
             setattr(config, key + "_json", json.dumps(list(dict.fromkeys(value))))
     await db.flush()
     return APIResponse.ok(config_dict(config))
@@ -179,10 +191,33 @@ async def list_days(db: AsyncSession = Depends(get_db)) -> APIResponse:
     return APIResponse.ok([{"day": day, "count": count} for day, count in rows])
 
 
+@router.get("/missing-origin")
+async def missing_origin(day: date = Query(...), db: AsyncSession = Depends(get_db)) -> APIResponse:
+    count = await db.scalar(select(func.count()).select_from(CandidateMissingOrigin).where(
+        CandidateMissingOrigin.day == str(day)))
+    rows = (await db.scalars(select(CandidateMissingOrigin).where(CandidateMissingOrigin.day == str(day))
+                             .order_by(CandidateMissingOrigin.at.desc()).limit(20))).all()
+    return APIResponse.ok({"count": count or 0, "examples": [
+        {"ref": row.ref, "at": row.at, "agent_id": row.agent_id,
+         "level": row.level, "description": row.description} for row in rows]})
+
+
 @router.get("/daily")
-async def daily(day: date = Query(...), db: AsyncSession = Depends(get_db)) -> APIResponse:
-    rows = (await db.scalars(select(BlockCandidate).where(BlockCandidate.day == str(day))
-                             .order_by(BlockCandidate.last_seen.desc()))).all()
+async def daily(day: date = Query(...),
+                status: Literal["sin_evaluar", "bajo_umbral", "sin_regla", "pendiente_revision",
+                                "no_recomendada", "cumple_criterio", "excluida"] | None = None,
+                agent_id: str | None = Query(None, pattern=r"^[0-9]{1,10}$"),
+                min_level: int | None = Query(None, ge=0, le=16), page: int = Query(1, ge=1),
+                page_size: int = Query(100, ge=1, le=500), db: AsyncSession = Depends(get_db)) -> APIResponse:
+    query = select(BlockCandidate).where(BlockCandidate.day == str(day))
+    if status:
+        query = query.where(BlockCandidate.status == status)
+    if min_level is not None:
+        query = query.where(BlockCandidate.max_level >= min_level)
+    if agent_id:
+        query = query.where(BlockCandidate.agent_ids_json.like(f'%"{agent_id}"%'))
+    rows = (await db.scalars(query.order_by(BlockCandidate.last_seen.desc())
+                             .offset((page - 1) * page_size).limit(page_size))).all()
     ips = [row.ip for row in rows]
     history = {}
     if ips:

@@ -1,21 +1,17 @@
-# Candidatas a bloqueo (piloto aislado)
+# Candidatas a bloqueo: observación automática
 
-Ruta web: **Wazuh SIEM → Candidatas (prueba)** (`/wazuh/candidates`).
+Ruta web: **Wazuh SIEM → Candidatas (prueba)** (`/wazuh/candidates`). La pantalla muestra una fila por IP de origen y día ART desde la primera alerta Wazuh reconocible, cualquiera sea su nivel. La recepción no depende de abrir la página ni de lanzar un análisis manual. El navegador refresca la tabla cada 15 segundos.
 
-## Flujo
+## Ingesta
 
-1. El proceso consulta `wazuh-alerts-4.x-*` para todos los agentes. Si está habilitado, también consulta `wazuh-archives-*`. La presencia de la pestaña Archives en Wazuh no garantiza que cada agente mande todos los logs: el Manager archiva lo que recibe según la configuración de cada agente. Si el índice de archives no existe, el análisis continúa solo con alertas y lo informa.
-2. Se extrae una IP de origen, el agente, la hora, la regla y el log. Alertas y archives del mismo evento se deduplican por ID, agente e IP. Un evento sin IP identificable no participa.
-3. Las reglas activas se evalúan en ventanas temporales. Los valores iniciales son 5 fallos SSH, Windows/RDP o web en 10 minutos (SI automático) y alerta Wazuh nivel 12 o mayor (consulta a Groq).
-4. Groq usa `openai/gpt-oss-120b` y, si falla, `openai/gpt-oss-20b`. La instrucción completa se edita desde la web. Cada evaluación queda en **SI** o **NO**; si no hay respuesta de IA, queda **NO técnico** con la causa. Hay un tope de 100 consultas IA por análisis; las restantes se registran como NO técnico.
-5. Cada evaluación conserva la versión de la regla, la instrucción, el payload preparado y la respuesta de IA. `block_candidates` contiene una fila por IP y día solo si hubo al menos un SI. La web agrupa por día ART (00:00 a 23:59) y permite consultar reincidencia e historial de decisiones, incluidos los NO.
+El backend consulta `wazuh-alerts-4.x-*` cada 60 segundos por defecto. Arranca habilitado en instalaciones nuevas; la pausa explícita se conserva. Usa un cursor persistente y una ventana solapada, recupera inicialmente hasta 24 horas por tramos y vuelve a consultar las últimas 24 horas cada seis horas para captar alertas tardías. La coordinación mediante una concesión en la base evita dos análisis simultáneos en procesos distintos. Si falla el Indexer, el cursor no avanza y el siguiente ciclo reintenta. Archives es opcional: una falla de ese índice no impide incorporar alertas.
 
-El monitoreo periódico comienza **desactivado**. En la vista diaria se muestran, por separado, los eventos recibidos en `alerts` y `archives` durante 15 minutos y 24 horas, la hora del último evento y cuántos de una muestra tienen una IP reconocible. Esto permite distinguir problemas de recepción de la ausencia de reglas cumplidas.
+Cada alerta identificable se guarda en `candidate_observations` antes de evaluar reglas o usar Groq. Relecturas y copias de la misma alerta no duplican la observación. Las alertas sin IP de origen reconocible se registran en `candidate_missing_origin` con su referencia, agente, nivel y hora; se muestran como diagnóstico separado. La lista incluye todas las IP observadas, también privadas o reservadas.
 
-Para probar el flujo sin recorrer todo el día, usá **Probar últimos 20 min**. **Analizar día** recorre el día completo y puede tardar mucho si archives contiene millones de eventos. La lectura usa `timestamp` para archives y una búsqueda paginada con `scroll`, que no depende del límite de 10.000 resultados de `from/size`.
+## Clasificación
 
-## Aislamiento
+Las etiquetas son **Sin evaluar**, **Bajo umbral**, **Sin regla aplicable**, **Pendiente de revisión**, **No recomendada**, **Cumple criterio** y **Excluida de bloqueo**. La página muestra motivo, nivel máximo, alertas e intentos confirmados. Las reglas iniciales piden cinco fallos SSH, Windows/RDP o web distintos en diez minutos; una alerta crítica de nivel 12 o más requiere revisión afirmativa de Groq. SSH/PAM de un mismo proceso se correlacionan por identificador de `sshd`; cuando los datos no permiten distinguir intentos, se indica incertidumbre y no se emite un SI automático. Las IP privadas/reservadas y las IP o redes excluidas por configuración permanecen visibles con etiqueta de exclusión.
 
-Este módulo escribe solamente en `candidate_config`, `candidate_rules`, `candidate_evaluations` y `block_candidates` dentro de la base de NetShield. No invoca la lista de bloqueo, el push ni operaciones de escritura sobre MikroTik. Para quitarlo de la interfaz y detenerlo, se retiran el router y el scheduler de `backend/main.py` y la ruta/enlace del frontend; las tablas pueden quedar como historial para auditoría.
+Si Groq falla o agota cuota, la revisión queda pendiente y puede reintentarse; no se convierte en una decisión de seguridad negativa. Las evaluaciones conservan la versión de regla, evidencia, instrucción y respuesta. Las filas antiguas del piloto se conservan con marca de cobertura histórica parcial. **Cumple criterio no significa bloqueada:** este módulo no escribe en la lista operativa ni en MikroTik. La modalidad y duración de un futuro bloqueo temporal siguen pendientes de definición.
 
-Sin acceso al laboratorio real, la disponibilidad del índice archives, la cobertura de agentes y las reglas de producción deben comprobarse con un análisis manual. El estado y los errores de la última consulta se muestran en la pantalla.
+«Analizar día» y «Probar últimos 20 min» quedan en Configuración como herramientas de diagnóstico. La disponibilidad y cobertura reales de los índices, las reglas y la calidad de correlación deben validarse en el laboratorio. El diseño completo y sus criterios de aceptación están en [PLAN_FIBOT_EVOLUCION.md](PLAN_FIBOT_EVOLUCION.md).

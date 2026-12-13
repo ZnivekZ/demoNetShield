@@ -11,7 +11,7 @@ import httpx
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from database import Base
 from services.rag_documents import parse, DIMENSIONS, EMBED_MODEL
-from services import fibot_cloudflare as cf, fibot
+from services import fibot_cloudflare as cf, fibot, rag
 from fastapi import FastAPI
 from uuid import uuid4
 from routers import fibot_documents as document_router
@@ -82,6 +82,17 @@ class Documents(TestCase):
     def test_product_can_change_without_changing_contract(self):
         doc = parse(DOCUMENT.replace('producto: "wazuh"', 'producto: "netbox"'))
         self.assertEqual(doc["metadata"]["producto"], 'netbox')
+
+
+class RetrievalSafety(IsolatedAsyncioTestCase):
+    async def test_unrelated_semantic_hit_cannot_answer_exact_identifier(self):
+        self.enterContext(patch.object(rag, 'get_settings', return_value=SimpleNamespace(rag_context_tokens=2800)))
+        self.enterContext(patch.object(rag.cloudflare, 'embed', new_callable=AsyncMock,
+            return_value=[[1.0] + [0.0] * (DIMENSIONS - 1)]))
+        self.enterContext(patch.object(rag, 'rows', new_callable=AsyncMock, side_effect=[
+            [{'id': 'unrelated'}], [], [{'id': 'unrelated', 'content': 'Agent inventory overview', 'score': 0.9}]]))
+        result = await rag.search('Qué controla <log_alert_level>')
+        self.assertEqual(result['rows'], [])
 
 
 class Cloudflare(IsolatedAsyncioTestCase):
@@ -201,6 +212,17 @@ class RAGChat(IsolatedAsyncioTestCase):
             state, answer = await self.investigate('Cómo configurar Wazuh')
         self.assertEqual(state, 'partial')
         self.assertIn('no señaló', answer)
+        self.assertNotIn('Respuesta que olvidó citar', answer)
+
+    async def test_document_answer_with_fake_numeric_reference_is_not_published(self):
+        self.llm.side_effect = [({'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'doc', 'type': 'function',
+            'function': {'name': 'buscar_documentacion', 'arguments': '{"question":"log_alert_level email_alert_level"}'}}]}, {'tokens': 100}),
+            ({'role': 'assistant', 'content': 'El valor por defecto es 3 [1].'}, {'tokens': 100})]
+        with patch('services.rag.search', new_callable=AsyncMock,
+                   return_value={'source': 'documentation', 'rows': []}):
+            state, answer = await self.investigate('Qué valor tienen log_alert_level y email_alert_level')
+        self.assertEqual(state, 'partial')
+        self.assertNotIn('El valor por defecto es 3', answer)
 
     async def test_followup_keeps_historical_excerpt_visible_without_new_search(self):
         source = {'citation_id': 'D1234', 'excerpt': 'Versión anterior conservada', 'title': 'Prueba'}

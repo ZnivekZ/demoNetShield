@@ -1,6 +1,7 @@
 """Focused tests for the isolated candidate decision pipeline."""
 
 import os
+import asyncio
 import unittest
 from datetime import date, datetime
 from unittest.mock import AsyncMock, patch
@@ -14,12 +15,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from database import Base
-from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateRule
+from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateMissingOrigin, CandidateRule
 from services import block_candidate_service as service
 
 
 class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        async def wake_loop():
+            while True:
+                await asyncio.sleep(0.01)
+        self.waker = asyncio.create_task(wake_loop())
         self.engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         async with self.engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
@@ -30,6 +35,7 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         service.async_session_factory = self.original_factory
         await self.engine.dispose()
+        self.waker.cancel()
 
     def test_normalizes_windows_ip_and_deduplicates_alert_archive(self):
         raw = {"id": "same-event", "@timestamp": "2026-11-11T03:05:00Z",
@@ -50,13 +56,16 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
         rule = CandidateRule(id=1, name="SSH", category="ssh", sources="both", decision_mode="automatic",
                              enabled=True, min_level=0, min_count=5, window_minutes=10, pattern="", rule_ids_json="[]")
         times = ["02:59", "03:01", "03:02", "03:03", "03:04"]
-        events = [service.Event(str(i), "198.51.100.7", datetime(2026, 11, 11, int(t[:2]), int(t[3:])),
-                                "001", "agent", "archives", "", 0, "sshd Failed password", [], "sshd Failed password")
+        events = [service.Event(str(i), "8.8.8.8", datetime(2026, 11, 11, int(t[:2]), int(t[3:])),
+                                "001", "agent", "archives", "", 0, "sshd Failed password", [], f"sshd[{100+i}] Failed password")
                   for i, t in enumerate(times)]
         start, end = service.day_bounds(date(2026, 11, 11))
         windows = service.windows_for_rule(rule, events, start, end)
         self.assertEqual(len(windows), 1)
         self.assertEqual(len(windows[0]), 5)
+        copies = [service.Event(str(i+10), "8.8.8.8", event.at, "001", "agent", "alerts", "", 0,
+                                "PAM login failed", [], event.log) for i, event in enumerate(events)]
+        self.assertEqual(service.attempt_count(rule, events + copies), (5, True))
 
     async def test_archive_scroll_uses_timestamp_and_reads_all_pages(self):
         requests = []
@@ -79,10 +88,10 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item[0] for item in requests], ['POST', 'POST', 'DELETE'])
 
     async def test_persists_yes_and_technical_no_without_duplicate_scan(self):
-        events = [service.Event(str(i), "198.51.100.7", datetime(2026, 11, 11, 3, i + 1),
+        events = [service.Event(str(i), "8.8.8.8", datetime(2026, 11, 11, 3, i + 1),
                                 "001", "agent", "alerts", "5710", 12,
-                                "sshd Failed password", [], "sshd Failed password") for i in range(5)]
-        with patch.object(service, "fetch_events", new=AsyncMock(return_value=(events, []))), \
+                                "sshd Failed password", [], f"sshd[{100+i}] Failed password") for i in range(5)]
+        with patch.object(service, "fetch_events", new=AsyncMock(return_value=(events, [], []))), \
              patch.object(service, "ask_ai", new=AsyncMock(return_value=(None, None, "Groq sin cuota"))):
             first = await service.scan(date(2026, 11, 11))
             second = await service.scan(date(2026, 11, 11))
@@ -94,7 +103,7 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
             config.prompt_version += 1
             await db.commit()
         answer = {"decision": "SI", "motivo": "Abuso confirmado", "evidencia_favor": ["fallos"], "evidencia_contra": []}
-        with patch.object(service, "fetch_events", new=AsyncMock(return_value=(events, []))), \
+        with patch.object(service, "fetch_events", new=AsyncMock(return_value=(events, [], []))), \
              patch.object(service, "ask_ai", new=AsyncMock(return_value=(answer, "openai/gpt-oss-120b", None))):
             third = await service.scan(date(2026, 11, 11))
         self.assertEqual(third["positive_evaluations"], 1)
@@ -107,4 +116,40 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rows[1].decision_source, "fallback")
             self.assertEqual(rows[1].technical_reason, "Groq sin cuota")
             self.assertTrue(rows[1].prompt_snapshot)
-            self.assertIn("198.51.100.7", rows[1].payload_json)
+            self.assertIn("8.8.8.8", rows[1].payload_json)
+            self.assertEqual(candidate.status, "cumple_criterio")
+
+    async def test_first_alert_creates_visible_below_threshold_ip(self):
+        event = service.Event("one", "8.8.8.8", datetime(2026, 11, 11, 3, 1),
+                              "001", "agent", "alerts", "5710", 5,
+                              "sshd: Attempt to login using a non-existent user", [],
+                              "sshd[101]: Failed password from 8.8.8.8")
+        with patch.object(service, "fetch_events", new=AsyncMock(return_value=([event], [], []))):
+            result = await service.scan(date(2026, 11, 11))
+        self.assertEqual(result["positive_evaluations"], 0)
+        async with self.sessions() as db:
+            candidate = await db.scalar(select(BlockCandidate))
+            self.assertEqual(candidate.ip, "8.8.8.8")
+            self.assertEqual(candidate.status, "bajo_umbral")
+            self.assertEqual(candidate.observed_count, 1)
+
+    async def test_alert_without_source_ip_is_audited_without_candidate(self):
+        missing = service.MissingOrigin("no-ip", datetime(2026, 11, 11, 3, 1), "001", 5, "auth failed")
+        await service.persist_missing_origins([missing, missing])
+        await service.persist_missing_origins([missing])
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(select(func.count()).select_from(CandidateMissingOrigin)), 1)
+            self.assertEqual(await db.scalar(select(func.count()).select_from(BlockCandidate)), 0)
+
+    async def test_five_uncorrelated_alerts_require_review(self):
+        events = [service.Event(str(i), "8.8.8.8", datetime(2026, 11, 11, 3, i + 1),
+                                "001", "agent", "alerts", "5710", 5,
+                                "sshd: authentication failed", [], "Failed password from 8.8.8.8")
+                  for i in range(5)]
+        with patch.object(service, "fetch_events", new=AsyncMock(return_value=(events, [], []))):
+            answer = await service.scan(date(2026, 11, 11))
+        self.assertEqual(answer["positive_evaluations"], 0)
+        async with self.sessions() as db:
+            candidate = await db.scalar(select(BlockCandidate))
+            self.assertEqual(candidate.status, "pendiente_revision")
+            self.assertIsNone(candidate.attempt_count)

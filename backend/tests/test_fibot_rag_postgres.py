@@ -98,6 +98,9 @@ class PostgreSQL(IsolatedAsyncioTestCase):
         self.assertEqual((await rag.search('Wazuh', product='netbox'))['rows'], [])
         self.assertEqual((await rag.search('Wazuh', version='unknown'))['rows'], [])
         self.embed.assert_not_awaited()
+        # A similar vector alone cannot justify an answer about an identifier
+        # that does not occur in the published source.
+        self.assertEqual((await rag.search('Qué controla <log_alert_level>'))['rows'], [])
 
     async def test_worker_restart_quota_wait_and_safe_retry(self):
         result = await rag.submit(DOCUMENT, uuid4(), 1)

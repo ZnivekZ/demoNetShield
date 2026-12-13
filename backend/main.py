@@ -202,6 +202,8 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("netshield_starting", env=settings.app_env)
     await init_db()
+    from services.fibot_memory import backfill_memory
+    app.state.fibot_memory_task = asyncio.create_task(backfill_memory(), name="fibot_memory_backfill")
     from services import rag
     rag.start()
     logger.info("database_initialized")
@@ -231,6 +233,22 @@ async def lifespan(app: FastAPI):
         "mikrotik_lazy_connect",
         msg="MikroTik connections are established on first use, not at startup",
     )
+    if settings.mikrotik_log_collector_enabled:
+        from services.mikrotik_log_collector import MikroTikLogCollector
+        app.state.mikrotik_log_collector_task = asyncio.create_task(
+            MikroTikLogCollector(service=mt_service).run(), name="mikrotik_log_collector")
+        logger.info("mikrotik_log_collector_started", poll_seconds=settings.mikrotik_log_poll_seconds)
+    if settings.mikrotik_wan_snapshot_enabled:
+        from services.mikrotik_wan_snapshot import MikroTikWanCollector
+        app.state.mikrotik_wan_snapshot_task = asyncio.create_task(
+            MikroTikWanCollector(service=mt_service).run(), name="mikrotik_wan_snapshot")
+        logger.info("mikrotik_wan_snapshot_started", poll_seconds=settings.mikrotik_wan_snapshot_poll_seconds)
+    if settings.mikrotik_log_wazuh_export_enabled:
+        from services.mikrotik_wazuh_exporter import MikroTikWazuhExporter
+        app.state.mikrotik_wazuh_export_task = asyncio.create_task(
+            MikroTikWazuhExporter().run(), name="mikrotik_wazuh_jsonl_exporter")
+        logger.info("mikrotik_wazuh_jsonl_exporter_started",
+                    poll_seconds=settings.mikrotik_log_wazuh_export_poll_seconds)
 
     # Initialize GeoIP service (loads .mmdb readers into memory)
     GeoIPService.initialize()
@@ -326,6 +344,30 @@ async def lifespan(app: FastAPI):
     task = getattr(app.state, "candidate_task", None)
     if task:
         task.cancel()
+    task = getattr(app.state, "fibot_memory_task", None)
+    if task:
+        task.cancel()
+    task = getattr(app.state, "mikrotik_log_collector_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    task = getattr(app.state, "mikrotik_wan_snapshot_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    task = getattr(app.state, "mikrotik_wazuh_export_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     try:
         mt_service = get_mikrotik_service()
         await mt_service.disconnect()

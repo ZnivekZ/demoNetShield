@@ -1,0 +1,171 @@
+[
+  {
+    "name": "failed_login",
+    "expected_rule_id": 110501,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 1,
+      "router_log_id": "*1",
+      "router_time": "2026-12-09 11:33:01",
+      "received_at": "2026-12-09T14:33:01Z",
+      "topics": "system,error,account",
+      "message": "login failure for user admin from 198.51.100.10 via ssh",
+      "occurred_at": "2026-12-09T14:33:01Z",
+      "srcip": "198.51.100.10"
+    }
+  },
+  {
+    "name": "authentication_failed",
+    "expected_rule_id": 110501,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 2,
+      "router_log_id": "*2",
+      "router_time": "2026-12-09 11:33:02",
+      "received_at": "2026-12-09T14:33:02Z",
+      "topics": "system,error,account",
+      "message": "user admin authentication failed",
+      "occurred_at": "2026-12-09T14:33:02Z"
+    }
+  },
+  {
+    "name": "denied_winbox",
+    "expected_rule_id": 110502,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 3,
+      "router_log_id": "*3",
+      "router_time": "2026-12-09 11:33:03",
+      "received_at": "2026-12-09T14:33:03Z",
+      "topics": "warning",
+      "message": "denied winbox/dude connect from 198.51.100.8",
+      "occurred_at": "2026-12-09T14:33:03Z",
+      "srcip": "198.51.100.8"
+    }
+  },
+  {
+    "name": "unexpected_reboot",
+    "expected_rule_id": 110503,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 4,
+      "router_log_id": "*4",
+      "router_time": "2026-12-09 11:33:04",
+      "received_at": "2026-12-09T14:33:04Z",
+      "topics": "system,error,critical",
+      "message": "router rebooted without proper shutdown, probably power outage",
+      "occurred_at": "2026-12-09T14:33:04Z"
+    }
+  },
+  {
+    "name": "interface_down",
+    "expected_rule_id": 110504,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 5,
+      "router_log_id": "*5",
+      "router_time": "2026-12-09 11:33:05",
+      "received_at": "2026-12-09T14:33:05Z",
+      "topics": "interface,info",
+      "message": "sfp-sfpplus1 link down",
+      "occurred_at": "2026-12-09T14:33:05Z"
+    }
+  },
+  {
+    "name": "successful_login",
+    "expected_rule_id": null,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 6,
+      "router_log_id": "*6",
+      "router_time": "2026-12-09 11:33:06",
+      "received_at": "2026-12-09T14:33:06Z",
+      "topics": "system,info,account",
+      "message": "user admin logged in from 198.51.100.10 via ssh",
+      "occurred_at": "2026-12-09T14:33:06Z",
+      "srcip": "198.51.100.10"
+    }
+  },
+  {
+    "name": "normal_reboot",
+    "expected_rule_id": null,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 7,
+      "router_log_id": "*7",
+      "router_time": "2026-12-09 11:33:07",
+      "received_at": "2026-12-09T14:33:07Z",
+      "topics": "system,info",
+      "message": "router rebooted",
+      "occurred_at": "2026-12-09T14:33:07Z"
+    }
+  },
+  {
+    "name": "interface_up",
+    "expected_rule_id": null,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 8,
+      "router_log_id": "*8",
+      "router_time": "2026-12-09 11:33:08",
+      "received_at": "2026-12-09T14:33:08Z",
+      "topics": "interface,info",
+      "message": "sfp-sfpplus1 link up (speed 1G, full duplex)",
+      "occurred_at": "2026-12-09T14:33:08Z"
+    }
+  },
+  {
+    "name": "wireguard_retry",
+    "expected_rule_id": null,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 9,
+      "router_log_id": "*9",
+      "router_time": "2026-12-09 11:33:09",
+      "received_at": "2026-12-09T14:33:09Z",
+      "topics": "wireguard,info",
+      "message": "WIREGUARD: Handshake for peer did not complete after 5 seconds",
+      "occurred_at": "2026-12-09T14:33:09Z"
+    }
+  },
+  {
+    "name": "other_topic_down",
+    "expected_rule_id": null,
+    "event": {
+      "integration": "netshield_mikrotik",
+      "router": "192.0.2.1:8728",
+      "sequence": 10,
+      "router_log_id": "*10",
+      "router_time": "2026-12-09 11:33:10",
+      "received_at": "2026-12-09T14:33:10Z",
+      "topics": "system,info",
+      "message": "sfp-sfpplus1 link down",
+      "occurred_at": "2026-12-09T14:33:10Z"
+    }
+  },
+  {
+    "name": "other_integration",
+    "expected_rule_id": null,
+    "event": {
+      "integration": "other_source",
+      "router": "192.0.2.1:8728",
+      "sequence": 11,
+      "router_log_id": "*11",
+      "router_time": "2026-12-09 11:33:11",
+      "received_at": "2026-12-09T14:33:11Z",
+      "topics": "warning",
+      "message": "denied winbox/dude connect from 198.51.100.8",
+      "occurred_at": "2026-12-09T14:33:11Z",
+      "srcip": "198.51.100.8"
+    }
+  }
+]

@@ -40,6 +40,29 @@ class GroqUsage(Base):
     total_tokens = Column(Integer, nullable=False, default=0)
 
 
+class GroqQuotaSnapshot(Base):
+    __tablename__ = "groq_quota_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    observed_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    model = Column(String(80), nullable=False, index=True)
+    limit_tpm = Column(Integer, nullable=True)
+    remaining_tpm = Column(Integer, nullable=True)
+    reset_tpm = Column(String(40), nullable=True)
+    limit_rpd = Column(Integer, nullable=True)
+    remaining_rpd = Column(Integer, nullable=True)
+    reset_rpd = Column(String(40), nullable=True)
+
+
+class GroqAudioUsage(Base):
+    __tablename__ = "groq_audio_usage"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
+    model = Column(String(80), nullable=False)
+    bytes_sent = Column(Integer, nullable=False)
+
+
 class MitreReportRun(Base):
     __tablename__ = "mitre_report_runs"
 

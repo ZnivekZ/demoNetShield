@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager, suppress
 import hashlib
 import ipaddress
 import json
@@ -11,15 +12,18 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
+from uuid import uuid4
 
 import structlog
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from config import get_settings
 from database import async_session_factory
-from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateRule, utc_now
-from services.groq_usage import model_rate_wait, model_request_lock, record_usage
+from models.block_candidate import (BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateMissingOrigin,
+                                    CandidateObservation, CandidateRule, CandidateScanLease, utc_now)
+from services.groq_usage import model_rate_wait, model_request_lock, record_quota_headers, record_usage
 from services.wazuh_indexer import ALERTS_INDEX
 
 logger = structlog.get_logger(__name__)
@@ -98,6 +102,15 @@ class Event:
     groups: list[str]
     log: str
     sources: tuple[str, ...] = ()
+
+
+@dataclass
+class MissingOrigin:
+    ref: str
+    at: datetime
+    agent_id: str
+    level: int
+    description: str
 
 
 def normalize_event(raw: dict, source: str) -> Event | None:
@@ -197,13 +210,176 @@ def windows_for_rule(rule: CandidateRule, events: list[Event], start: datetime, 
             while group[left].at < last.at - timedelta(minutes=rule.window_minutes):
                 left += 1
             window = group[left:right + 1]
-            if start <= last.at < end and len(window) >= rule.min_count:
+            count, certain = attempt_count(rule, window)
+            if start <= last.at < end and certain and count >= rule.min_count:
                 # One decision per 10-minute event-time bucket; new evidence can be
                 # considered at the next bucket without re-querying Groq each poll.
                 key = (last.ip, str(int(last.at.replace(tzinfo=timezone.utc).timestamp()) // max(60, rule.window_minutes * 60)))
                 emitted[key] = window[:]
         result.extend(emitted.values())
     return result
+
+
+def attempt_key(rule: CandidateRule, event: Event) -> str | None:
+    """Use a stable attempt identifier; alert count alone cannot justify blocking."""
+    if rule.category == "ssh":
+        match = re.search(r"\bsshd\[(\d+)\]", event.log, re.I)
+        if match:
+            return f"{event.agent_id}:sshd:{match.group(1)}"
+    elif rule.category == "windows":
+        if re.search(r"\beventID=4625\b", event.log, re.I):
+            return f"{event.agent_id}:4625:{event.ref}"
+        match = re.search(r"\b(?:LogonId|logon_id|activityId)[=: ]+([\w-]+)", event.log, re.I)
+        if match:
+            return f"{event.agent_id}:windows:{match.group(1)}"
+    elif rule.category == "web":
+        match = re.search(r"\b(?:request_id|requestId|reqid)[=: ]+([\w-]+)", event.log, re.I)
+        if match:
+            return f"{event.agent_id}:web:{match.group(1)}"
+        if "archives" in (event.sources or (event.source,)):
+            return f"{event.agent_id}:web-event:{event.ref}"
+    return None
+
+
+def attempt_count(rule: CandidateRule, events: list[Event]) -> tuple[int, bool]:
+    if rule.category not in {"ssh", "windows", "web"}:
+        return len(events), True
+    keys = [attempt_key(rule, event) for event in events]
+    return len({key for key in keys if key}), all(keys)
+
+
+def observation_event(row: CandidateObservation) -> Event:
+    return Event(row.ref, row.ip, row.at, row.agent_id, row.agent_name, "alerts",
+                 row.rule_id, row.level, row.description, loads(row.groups_json, []), row.log, ("alerts",))
+
+
+async def persist_observations(events: list[Event]) -> set[tuple[str, str]]:
+    """Commit every alert IP before rules or provider calls; re-reads are idempotent."""
+    affected: set[tuple[str, str]] = set()
+    by_key = {hashlib.sha256(dumps([event.ref, event.agent_id, event.ip]).encode()).hexdigest(): event
+              for event in events if "alerts" in (event.sources or (event.source,))}
+    async with async_session_factory() as db:
+        existing = set()
+        keys = list(by_key)
+        for offset in range(0, len(keys), 500):
+            existing.update((await db.scalars(select(CandidateObservation.event_key).where(
+                CandidateObservation.event_key.in_(keys[offset:offset + 500])))).all())
+        for key, event in by_key.items():
+            day = str(event.at.replace(tzinfo=timezone.utc).astimezone(ART).date())
+            affected.add((day, event.ip))
+            if key in existing:
+                continue
+            db.add(CandidateObservation(event_key=key, day=day, ip=event.ip, at=event.at,
+                agent_id=event.agent_id, agent_name=event.agent_name, rule_id=event.rule_id,
+                level=event.level, description=event.description, groups_json=dumps(event.groups),
+                log=event.log, ref=event.ref))
+        await db.flush()
+        for day, ip in affected:
+            rows = (await db.scalars(select(CandidateObservation).where(
+                CandidateObservation.day == day, CandidateObservation.ip == ip).order_by(CandidateObservation.at))).all()
+            candidate = await db.scalar(select(BlockCandidate).where(BlockCandidate.day == day, BlockCandidate.ip == ip))
+            if candidate is None:
+                candidate = BlockCandidate(day=day, ip=ip, first_seen=rows[0].at,
+                    last_seen=rows[-1].at, decided_at=utc_now(), decision_source="observation")
+                db.add(candidate)
+            candidate.first_seen = min(candidate.first_seen, rows[0].at)
+            candidate.last_seen = max(candidate.last_seen, rows[-1].at)
+            candidate.observed_count = len(rows)
+            candidate.event_count = max(candidate.event_count or 0, len(rows))
+            candidate.max_level = max(row.level for row in rows)
+            candidate.agent_ids_json = dumps(sorted({row.agent_id for row in rows}))
+            candidate.agent_names_json = dumps(sorted({row.agent_name for row in rows}))
+            candidate.source_types_json = dumps(sorted({*loads(candidate.source_types_json, []), "alerts"}))
+        await db.commit()
+    return affected
+
+
+async def persist_missing_origins(events: list[MissingOrigin]) -> int:
+    if not events:
+        return 0
+    keys = {hashlib.sha256(dumps([event.ref, event.agent_id]).encode()).hexdigest(): event for event in events}
+    async with async_session_factory() as db:
+        existing = set()
+        all_keys = list(keys)
+        for offset in range(0, len(all_keys), 500):
+            existing.update((await db.scalars(select(CandidateMissingOrigin.event_key).where(
+                CandidateMissingOrigin.event_key.in_(all_keys[offset:offset + 500])))).all())
+        for key, event in keys.items():
+            if key in existing:
+                continue
+            db.add(CandidateMissingOrigin(event_key=key, ref=event.ref, at=event.at,
+                day=str(event.at.replace(tzinfo=timezone.utc).astimezone(ART).date()),
+                agent_id=event.agent_id, level=event.level, description=event.description))
+        await db.commit()
+    return len(keys)
+
+
+async def refresh_status(affected: set[tuple[str, str]], rules: list[CandidateRule]) -> None:
+    now = utc_now()
+    async with async_session_factory() as db:
+        config = await db.get(CandidateConfig, 1)
+        excluded_networks = [ipaddress.ip_network(value, strict=False)
+                             for value in loads(config.excluded_ips_json, [])]
+        for day, ip in affected:
+            candidate = await db.scalar(select(BlockCandidate).where(BlockCandidate.day == day, BlockCandidate.ip == ip))
+            if candidate is None:
+                continue
+            history = (await db.scalars(select(CandidateObservation).where(
+                CandidateObservation.day == day, CandidateObservation.ip == ip).order_by(CandidateObservation.at))).all()
+            events = [observation_event(row) for row in history]
+            if not events and candidate.legacy_coverage:
+                candidate.status = "sin_evaluar"
+                candidate.status_reason = "Decisión heredada del piloto; sin observaciones reingestadas"
+                continue
+            reference = now if day == str(now.replace(tzinfo=timezone.utc).astimezone(ART).date()) else candidate.last_seen
+            applicable = []
+            matched_ever = False
+            for rule in rules:
+                matching = [event for event in events if matches(rule, event)]
+                matched_ever |= bool(matching)
+                window = [event for event in matching if reference - timedelta(minutes=rule.window_minutes) <= event.at <= reference]
+                if window:
+                    applicable.append((rule, window))
+            if not ipaddress.ip_address(ip).is_global:
+                candidate.status, candidate.status_reason = "excluida", "IP privada o reservada; solo observación"
+                continue
+            if any(ipaddress.ip_address(ip) in network for network in excluded_networks):
+                candidate.status, candidate.status_reason = "excluida", "IP o red excluida por configuración"
+                continue
+            if not applicable:
+                candidate.status = "bajo_umbral" if matched_ever else "sin_regla"
+                candidate.status_reason = "Actividad fuera de la ventana actual" if matched_ever else "Sin regla aplicable"
+                candidate.attempt_count, candidate.threshold_count = None, None
+                continue
+            outcomes = []
+            for rule, window in applicable:
+                count, certain = attempt_count(rule, window)
+                if not certain:
+                    if len(window) < rule.min_count:
+                        status, reason = "bajo_umbral", f"Hasta {len(window)}/{rule.min_count} intentos; faltan identificadores"
+                    else:
+                        status, reason = "pendiente_revision", f"{len(window)} alertas; faltan identificadores para contar intentos distintos"
+                elif count < rule.min_count:
+                    status, reason = "bajo_umbral", f"{count}/{rule.min_count} intentos en {rule.window_minutes} min"
+                else:
+                    latest = await db.scalar(select(CandidateEvaluation).where(
+                        CandidateEvaluation.ip == ip, CandidateEvaluation.rule_id == rule.id,
+                        CandidateEvaluation.last_seen >= window[0].at).order_by(CandidateEvaluation.decided_at.desc()))
+                    if latest is None or latest.decision_source == "fallback":
+                        status, reason = "pendiente_revision", latest.technical_reason if latest else "Evaluación pendiente"
+                    elif latest.decision:
+                        status, reason = "cumple_criterio", latest.reason
+                    else:
+                        status, reason = "no_recomendada", latest.reason
+                outcomes.append((status, reason, count if certain else None, rule.min_count,
+                                 len(window) / rule.min_count))
+            priority = {"cumple_criterio": 4, "pendiente_revision": 3,
+                        "no_recomendada": 2, "bajo_umbral": 1}
+            status, reason, count, threshold, _ = max(outcomes,
+                key=lambda outcome: (priority[outcome[0]], outcome[4]))
+            candidate.status, candidate.status_reason = status, reason
+            candidate.attempt_count, candidate.threshold_count = count, threshold
+        await db.commit()
 
 
 async def seed() -> None:
@@ -213,15 +389,63 @@ async def seed() -> None:
         count = await db.scalar(select(func.count()).select_from(CandidateRule))
         if not count:
             db.add_all(CandidateRule(**row) for row in DEFAULT_RULES)
+        if await db.get(CandidateScanLease, 1) is None:
+            db.add(CandidateScanLease(id=1, owner="", expires_at=utc_now() - timedelta(seconds=1)))
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()  # Another worker seeded the same rows.
+
+
+async def acquire_scan_lease() -> str:
+    owner = uuid4().hex
+    async with async_session_factory() as db:
+        changed = await db.execute(update(CandidateScanLease).where(
+            CandidateScanLease.id == 1, CandidateScanLease.expires_at <= utc_now())
+            .values(owner=owner, expires_at=utc_now() + timedelta(minutes=15)))
+        await db.commit()
+    if changed.rowcount != 1:
+        raise RuntimeError("Otro proceso ya está analizando candidatas")
+    return owner
+
+
+async def heartbeat_scan_lease(owner: str) -> None:
+    while True:
+        await asyncio.sleep(60)
+        async with async_session_factory() as db:
+            await db.execute(update(CandidateScanLease).where(CandidateScanLease.id == 1,
+                CandidateScanLease.owner == owner).values(expires_at=utc_now() + timedelta(minutes=15)))
+            await db.commit()
+
+
+async def release_scan_lease(owner: str) -> None:
+    async with async_session_factory() as db:
+        await db.execute(update(CandidateScanLease).where(CandidateScanLease.id == 1,
+            CandidateScanLease.owner == owner).values(owner="", expires_at=utc_now() - timedelta(seconds=1)))
         await db.commit()
 
 
-async def fetch_events(start: datetime, end: datetime, include_archives: bool) -> tuple[list[Event], list[str]]:
+@asynccontextmanager
+async def scan_lease():
+    await seed()
+    owner = await acquire_scan_lease()
+    heartbeat = asyncio.create_task(heartbeat_scan_lease(owner))
+    try:
+        yield
+    finally:
+        heartbeat.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await heartbeat
+        await release_scan_lease(owner)
+
+
+async def fetch_events(start: datetime, end: datetime, include_archives: bool) -> tuple[list[Event], list[str], list[MissingOrigin]]:
     settings = get_settings()
     if not settings.wazuh_indexer_url:
         raise RuntimeError("Wazuh Indexer no está configurado")
     all_events: list[Event] = []
     warnings: list[str] = []
+    all_missing: list[MissingOrigin] = []
     async with httpx.AsyncClient(base_url=settings.wazuh_indexer_url,
                                  auth=(settings.wazuh_indexer_user, settings.wazuh_indexer_password),
                                  verify=settings.wazuh_indexer_verify_ssl,
@@ -229,6 +453,8 @@ async def fetch_events(start: datetime, end: datetime, include_archives: bool) -
         for source, index, time_field in SOURCE_INDEXES:
             if source == "archives" and not include_archives:
                 continue
+            source_events: list[Event] = []
+            source_missing: list[MissingOrigin] = []
             if source == "archives":
                 try:
                     exists = await client.head(f"/{index}")
@@ -237,13 +463,23 @@ async def fetch_events(start: datetime, end: datetime, include_archives: bool) -
                         continue
                     exists.raise_for_status()
                 except httpx.HTTPError as exc:
-                    raise RuntimeError(f"No se pudo comprobar el índice Archives: {str(exc)[:180]}") from exc
-            cursor = start
-            while cursor < end:
-                next_hour = min(cursor + timedelta(hours=1), end)
-                await _fetch_scroll_interval(client, source, index, time_field, cursor, next_hour, all_events)
-                cursor = next_hour
-    return deduplicate(all_events), list(dict.fromkeys(warnings))
+                    warnings.append(f"Archives no disponible: {str(exc)[:180]}; se procesaron alertas")
+                    continue
+            try:
+                cursor = start
+                while cursor < end:
+                    next_hour = min(cursor + timedelta(hours=1), end)
+                    await _fetch_scroll_interval(client, source, index, time_field, cursor, next_hour,
+                                                 source_events, source_missing if source == "alerts" else None)
+                    cursor = next_hour
+                all_events.extend(source_events)
+                all_missing.extend(source_missing)
+            except (RuntimeError, httpx.HTTPError) as exc:
+                if source == "archives":
+                    warnings.append(f"Archives no disponible: {str(exc)[:180]}; se procesaron alertas")
+                    continue
+                raise
+    return deduplicate(all_events), list(dict.fromkeys(warnings)), all_missing
 
 
 def _check_search_response(response: httpx.Response, source: str) -> dict:
@@ -263,7 +499,8 @@ def _check_search_response(response: httpx.Response, source: str) -> dict:
 
 
 async def _fetch_scroll_interval(client: httpx.AsyncClient, source: str, index: str, time_field: str,
-                                 start: datetime, end: datetime, output: list[Event]) -> None:
+                                 start: datetime, end: datetime, output: list[Event],
+                                 missing_output: list[MissingOrigin] | None = None) -> None:
     """Scroll a stable snapshot; from/size fails or drifts on large archive indices."""
     query = {"size": 1000, "sort": ["_doc"], "track_total_hits": True,
              "query": {"range": {time_field: {"gte": start.replace(tzinfo=timezone.utc).isoformat(),
@@ -282,9 +519,24 @@ async def _fetch_scroll_interval(client: httpx.AsyncClient, source: str, index: 
                 expected = int(total.get("value", 0) if isinstance(total, dict) else total)
             hits = block.get("hits") or []
             for hit in hits:
-                event = normalize_event(hit.get("_source") or {}, source)
+                raw = hit.get("_source") or {}
+                event = normalize_event(raw, source)
                 if event:
                     output.append(event)
+                elif missing_output is not None:
+                    at = parse_time(raw.get("@timestamp") or raw.get("timestamp"))
+                    if at:
+                        rule = raw.get("rule") if isinstance(raw.get("rule"), dict) else {}
+                        agent = raw.get("agent") if isinstance(raw.get("agent"), dict) else {}
+                        ref = str(raw.get("id") or hit.get("_id") or "")
+                        if not ref:
+                            ref = hashlib.sha256(dumps(raw).encode()).hexdigest()[:24]
+                        try:
+                            level = int(rule.get("level") or 0)
+                        except (ValueError, TypeError):
+                            level = 0
+                        missing_output.append(MissingOrigin(ref, at, str(agent.get("id") or "000"),
+                                                            level, str(rule.get("description") or "")[:500]))
             seen += len(hits)
             if not hits or seen >= expected:
                 if seen < expected:
@@ -376,12 +628,14 @@ async def ask_ai(prompt: str, payload: dict) -> tuple[dict | None, str | None, s
                         continue
                     if wait:
                         await asyncio.sleep(wait)
-                    response = await client.chat.completions.create(
+                    raw_response = await client.chat.completions.with_raw_response.create(
                         model=model, messages=[{"role": "system", "content": prompt},
                                                {"role": "user", "content": dumps(payload)}],
                         response_format={"type": "json_schema", "json_schema": {"name": "candidate_decision", "strict": True, "schema": schema}},
                         max_completion_tokens=1000, temperature=0,
                     )
+                    response = raw_response.parse()
+                    await record_quota_headers(model, raw_response.headers)
                     await record_usage(model, "block_candidates", response.usage)
                     data = json.loads(response.choices[0].message.content or "{}")
                     if data.get("decision") not in {"SI", "NO"} or not str(data.get("motivo") or "").strip():
@@ -406,7 +660,9 @@ def config_dict(config: CandidateConfig) -> dict:
             "prompt_version": config.prompt_version,
             "included_agent_ids": loads(config.included_agent_ids_json, []),
             "excluded_agent_ids": loads(config.excluded_agent_ids_json, []),
-            "last_run_at": config.last_run_at, "last_error": config.last_error,
+            "excluded_ips": loads(config.excluded_ips_json, []),
+            "last_run_at": config.last_run_at, "cursor_at": config.cursor_at,
+            "last_reconcile_at": config.last_reconcile_at, "last_error": config.last_error,
             "last_run": loads(config.last_run_json, {})}
 
 
@@ -437,7 +693,7 @@ def manual_scan_status() -> dict:
 async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None = None) -> dict:
     if _scan_lock.locked():
         raise RuntimeError("Ya hay un análisis de candidatos en ejecución")
-    async with _scan_lock:
+    async with _scan_lock, scan_lease():
         await seed()
         async with async_session_factory() as db:
             config = await db.get(CandidateConfig, 1)
@@ -445,6 +701,7 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
             prompt = config.prompt_text
             prompt_version = config.prompt_version
             include_archives = config.include_archives
+            cursor_at = config.cursor_at
             included = set(loads(config.included_agent_ids_json, []))
             excluded = set(loads(config.excluded_agent_ids_json, []))
         day_start, day_end = day_bounds(day)
@@ -453,33 +710,54 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
             raise ValueError("No se puede analizar un día futuro")
         lookback = max((r.window_minutes for r in rules), default=10)
         try:
-            short_window = 20 if scheduled else recent_minutes
-            fetch_start = max(day_start - timedelta(minutes=lookback), end - timedelta(minutes=max(lookback, short_window))) if short_window else day_start - timedelta(minutes=lookback)
-            events, warnings = await fetch_events(fetch_start, end, include_archives)
+            if scheduled:
+                cursor = cursor_at or utc_now() - timedelta(hours=24)
+                end = min(cursor + timedelta(hours=1), utc_now() + timedelta(seconds=1))
+                fetch_start = cursor - timedelta(minutes=max(lookback, 5))
+            elif recent_minutes:
+                fetch_start = (end - timedelta(minutes=recent_minutes) if recent_minutes >= 1440 else
+                               max(day_start - timedelta(minutes=lookback), end - timedelta(minutes=max(lookback, recent_minutes))))
+            else:
+                fetch_start = day_start - timedelta(minutes=lookback)
+            events, warnings, missing = await fetch_events(fetch_start, end, include_archives)
             events = [e for e in events if (not included or e.agent_id in included) and e.agent_id not in excluded]
+            missing = [e for e in missing if (not included or e.agent_id in included) and e.agent_id not in excluded]
+            affected = await persist_observations(events)
+            missing_count = await persist_missing_origins(missing)
             created = positives = negatives = ai_calls = ai_limited = 0
             for rule in rules:
-                for window in windows_for_rule(rule, events, day_start, end):
+                for window in windows_for_rule(rule, events, fetch_start if scheduled else day_start, end):
                     last = window[-1]
+                    event_day = str(last.at.replace(tzinfo=timezone.utc).astimezone(ART).date())
                     bucket = int(last.at.replace(tzinfo=timezone.utc).timestamp()) // max(60, rule.window_minutes * 60)
-                    key = hashlib.sha256(dumps([str(day), last.ip, rule.id, rule.version,
+                    base_key = hashlib.sha256(dumps([event_day, last.ip, rule.id, rule.version,
                                                 prompt_version if rule.decision_mode == "ai" else 0, bucket,
                                                 sorted({e.agent_id for e in window}),
                                                 sorted({source for e in window for source in (e.sources or (e.source,))})]).encode()).hexdigest()
+                    key = base_key
                     async with async_session_factory() as db:
-                        if await db.scalar(select(CandidateEvaluation.id).where(CandidateEvaluation.evaluation_key == key)):
-                            continue
+                        previous = await db.scalar(select(CandidateEvaluation).where(
+                            (CandidateEvaluation.base_key == base_key) |
+                            (CandidateEvaluation.evaluation_key == base_key))
+                            .order_by(CandidateEvaluation.decided_at.desc(), CandidateEvaluation.id.desc()))
+                        if previous:
+                            if previous.decision_source != "fallback" or (utc_now() - previous.decided_at).total_seconds() < 300:
+                                continue
+                            key = hashlib.sha256(dumps([base_key, int(utc_now().replace(tzinfo=timezone.utc).timestamp() // 300)]).encode()).hexdigest()
+                            if await db.scalar(select(CandidateEvaluation.id).where(CandidateEvaluation.evaluation_key == key)):
+                                continue
                     evidence = window[-min(len(window), 30):]
-                    payload = {"ip": last.ip, "day_art": str(day), "rule": rule_dict(rule),
+                    count, _ = attempt_count(rule, window)
+                    payload = {"ip": last.ip, "day_art": event_day, "rule": rule_dict(rule),
                                "first_seen_utc": window[0].at.isoformat() + "Z", "last_seen_utc": last.at.isoformat() + "Z",
-                               "count": len(window), "agents": sorted({e.agent_name for e in window}),
+                               "count": count, "alert_count": len(window), "agents": sorted({e.agent_name for e in window}),
                                "events": [{"id": e.ref, "at_utc": e.at.isoformat() + "Z", "agent_id": e.agent_id,
                                            "agent_name": e.agent_name, "sources": e.sources or (e.source,), "rule_id": e.rule_id,
                                            "level": e.level, "description": e.description, "groups": e.groups,
                                            "log": e.log[:700]} for e in evidence]}
                     if rule.decision_mode == "automatic":
                         yes, source, model, response, technical = True, "automatic", None, None, None
-                        reason = f"{len(window)} eventos de {rule.name} en {rule.window_minutes} min"
+                        reason = f"{count} intentos de {rule.name} en {rule.window_minutes} min"
                     else:
                         if ai_calls >= MAX_AI_CALLS_PER_SCAN:
                             ai_limited += 1
@@ -489,9 +767,10 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
                             response, model, technical = await ask_ai(prompt, payload)
                         yes = bool(response and response["decision"] == "SI")
                         source = "ai" if response else "fallback"
-                        reason = str(response["motivo"]) if response else "NO: evaluación IA no disponible; evidencia sin decisión afirmativa"
+                        reason = str(response["motivo"]) if response else "Evaluación IA pendiente por falla o límite"
                     evaluation = CandidateEvaluation(
-                        evaluation_key=key, day=str(day), ip=last.ip, rule_id=rule.id, rule_name=rule.name,
+                        evaluation_key=key, base_key=base_key, day=event_day, ip=last.ip,
+                        rule_id=rule.id, rule_name=rule.name,
                         rule_version=rule.version, category=rule.category, decision=yes, decision_source=source,
                         reason=reason, technical_reason=technical, first_seen=window[0].at, last_seen=last.at,
                         event_count=len(window), agent_ids_json=dumps(sorted({e.agent_id for e in window})),
@@ -506,38 +785,46 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
                         db.add(evaluation)
                         await db.flush()
                         if yes:
-                            candidate = await db.scalar(select(BlockCandidate).where(BlockCandidate.day == str(day), BlockCandidate.ip == last.ip))
-                            if candidate is None:
-                                candidate = BlockCandidate(day=str(day), ip=last.ip, first_seen=window[0].at,
-                                                           last_seen=last.at, decided_at=utc_now(), decision_source=source)
-                                db.add(candidate)
-                            candidate.first_seen = min(candidate.first_seen, window[0].at)
-                            candidate.last_seen = max(candidate.last_seen, last.at)
-                            candidate.decided_at = utc_now()
-                            candidate.event_count = max(candidate.event_count or 0, len(window))
-                            for attr, values in (
-                                ("reasons_json", [reason]), ("categories_json", [rule.category]),
-                                ("agent_ids_json", [e.agent_id for e in window]),
-                                ("agent_names_json", [e.agent_name for e in window]),
-                                ("source_types_json", [source for e in window for source in (e.sources or (e.source,))]),
-                                ("evaluation_ids_json", [evaluation.id]),
-                            ):
-                                setattr(candidate, attr, dumps(list(dict.fromkeys([*loads(getattr(candidate, attr), []), *values]))))
-                            methods = set((candidate.decision_source or "").split("+")) | {source}
-                            candidate.decision_source = "+".join(method for method in ("automatic", "ai") if method in methods)
+                            candidate = await db.scalar(select(BlockCandidate).where(BlockCandidate.day == event_day, BlockCandidate.ip == last.ip))
+                            if candidate is not None:
+                                candidate.first_seen = min(candidate.first_seen, window[0].at)
+                                candidate.last_seen = max(candidate.last_seen, last.at)
+                                candidate.decided_at = utc_now()
+                                candidate.event_count = max(candidate.event_count or 0, len(window))
+                                for attr, values in (
+                                    ("reasons_json", [reason]), ("categories_json", [rule.category]),
+                                    ("agent_ids_json", [e.agent_id for e in window]),
+                                    ("agent_names_json", [e.agent_name for e in window]),
+                                    ("source_types_json", [source for e in window for source in (e.sources or (e.source,))]),
+                                    ("evaluation_ids_json", [evaluation.id]),
+                                ):
+                                    setattr(candidate, attr, dumps(list(dict.fromkeys([*loads(getattr(candidate, attr), []), *values]))))
+                                methods = set((candidate.decision_source or "").split("+")) | {source}
+                                candidate.decision_source = "+".join(method for method in ("automatic", "ai") if method in methods)
                         await db.commit()
                     created += 1
                     positives += int(yes)
                     negatives += int(not yes)
             if ai_limited:
-                warnings.append(f"{ai_limited} evaluaciones quedaron en NO técnico por el límite de consultas IA")
+                warnings.append(f"{ai_limited} evaluaciones quedaron pendientes por el límite de consultas IA")
+            if scheduled:
+                async with async_session_factory() as db:
+                    active = (await db.scalars(select(BlockCandidate).where(BlockCandidate.day == str(datetime.now(ART).date())))).all()
+                    affected.update((row.day, row.ip) for row in active)
+            await refresh_status(affected, rules)
             result = {"day": str(day), "scope": f"last_{recent_minutes}m" if recent_minutes else "scheduled" if scheduled else "full_day",
-                      "events": len(events), "evaluations": created, "ai_calls": ai_calls,
+                      "from_utc": fetch_start.isoformat() + "Z", "to_utc": end.isoformat() + "Z",
+                      "backlog_seconds": max(0, int((utc_now() - end).total_seconds())) if scheduled else 0,
+                      "events": len(events), "observed_ips": len(affected),
+                      "alerts_without_origin": missing_count,
+                      "evaluations": created, "ai_calls": ai_calls,
                       "positive_evaluations": positives, "negative_evaluations": negatives,
                       "warnings": warnings, "scheduled": scheduled}
             async with async_session_factory() as db:
                 config = await db.get(CandidateConfig, 1)
                 config.last_run_at, config.last_error, config.last_run_json = utc_now(), None, dumps(result)
+                if scheduled:
+                    config.cursor_at = end
                 await db.commit()
             return result
         except Exception as exc:
@@ -555,8 +842,15 @@ async def scheduler() -> None:
             async with async_session_factory() as db:
                 config = await db.get(CandidateConfig, 1)
                 enabled, interval, last = config.enabled, config.poll_seconds, config.last_run_at
+                reconciled = config.last_reconcile_at
             if enabled and (not last or (utc_now() - last).total_seconds() >= interval):
                 await scan(datetime.now(ART).date(), scheduled=True)
+            elif enabled and (not reconciled or (utc_now() - reconciled).total_seconds() >= 21600):
+                await scan(datetime.now(ART).date(), recent_minutes=1440)
+                async with async_session_factory() as db:
+                    current = await db.get(CandidateConfig, 1)
+                    current.last_reconcile_at = utc_now()
+                    await db.commit()
         except asyncio.CancelledError:
             raise
         except Exception as exc:

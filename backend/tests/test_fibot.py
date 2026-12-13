@@ -128,6 +128,7 @@ class ChatAPI(IsolatedAsyncioTestCase):
                                         fibot_turn_tokens=18000, fibot_alert_time_field="timestamp")
         self.enterContext(patch.object(fibot, "get_settings", return_value=self.settings))
         self.enterContext(patch.object(router, "get_settings", return_value=self.settings))
+        self.enterContext(patch.object(fibot.fibot_cloudflare, "configured", return_value=False))
         self.llm = self.enterContext(patch.object(fibot, "ask_groq", new_callable=AsyncMock))
         self.index = self.enterContext(patch.object(fibot, "index_search", new_callable=AsyncMock))
         self.enterContext(patch.object(router, "index_search", self.index))
@@ -421,14 +422,17 @@ class LabRegressions(IsolatedAsyncioTestCase):
 
 class Providers(IsolatedAsyncioTestCase):
     async def test_reputation_only_on_observed_public_ips(self):
-        service = SimpleNamespace(lookup_abuse=AsyncMock(return_value={"ok": True, "abuse_confidence_score": 75}))
+        service = SimpleNamespace(lookup=AsyncMock(return_value={"checked_at":"2026-11-11T12:00:00Z",
+            "sources":{"abuseipdb":{"ok":True,"abuse_confidence_score":75},
+                       "virustotal":{"ok":True,"malicious":2}}}))
         ips = ["8.8.8.8", IP]
         with patch.object(fibot, "get_reputation_service", return_value=service):
             data = await fibot.execute("reputacion_ip", {"ips": ips}, [AGENT], ANCHOR, AsyncMock(), set(ips))
             self.assertEqual([r["ip"] for r in data["rows"]], ips)
-            self.assertEqual(data["rows"][0]["puntuación"], 75)
+            self.assertEqual(data["rows"][0]["abuseipdb"]["abuse_confidence_score"], 75)
+            self.assertEqual(data["rows"][0]["virustotal"]["malicious"], 2)
             self.assertEqual(data["rows"][1]["estado"], "No aplica")
-            service.lookup_abuse.assert_awaited_once_with(ips[0])
+            service.lookup.assert_awaited_once_with(ips[0])
             with self.assertRaises(ValueError):
                 await fibot.execute("preparar_lista", {"ips": ["1.1.1.1"]}, [AGENT], ANCHOR, AsyncMock(), set(ips))
 

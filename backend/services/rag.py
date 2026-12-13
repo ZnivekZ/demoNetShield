@@ -217,6 +217,7 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
                 "notice": "No hay documentos publicados con estos filtros. Probá sin versión o tema si no se conocen.", "total_documents": 0}
     # Exact literal matches supplement language-independent full text matching.
     literal = re.findall(r"(?:CVE-\d{4}-\d+|/[\w./-]+|[\w]+[_-][\w_.-]+|\b\d{4,}\b)", question, re.I)[:10]
+    required_identifiers = [term for term in literal if "_" in term or term.startswith("/") or term.upper().startswith("CVE-")]
     params["terms"] = literal
     lexical = await rows("SELECT " + fields + ",ts_rank_cd(c.search_vector,websearch_to_tsquery('simple',:question)) AS score" + where +
                          " AND (c.search_vector @@ websearch_to_tsquery('simple',:question) OR EXISTS (SELECT 1 FROM unnest(CAST(:terms AS text[])) term WHERE strpos(lower(c.content),lower(term))>0)) ORDER BY score DESC,c.id LIMIT 20", **params)
@@ -226,7 +227,8 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
         semantic = await rows("SELECT " + fields + ",1-(c.embedding <=> CAST(:vector AS vector)) AS score" + where +
                               " AND c.embedding_model=:model ORDER BY c.embedding <=> CAST(:vector AS vector),c.id LIMIT 20",
                               **params, vector=encode(vector), model=EMBED_MODEL)
-        semantic = [r for r in semantic if r["score"] >= 0.45]
+        semantic = [r for r in semantic if r["score"] >= 0.45 and
+                    (not required_identifiers or any(term.lower() in r["content"].lower() for term in required_identifiers))]
     except (ValueError, httpx.HTTPError, KeyError):
         warning = "Búsqueda textual: embeddings no disponibles o cuota insuficiente."
     candidates, scores = {}, {}

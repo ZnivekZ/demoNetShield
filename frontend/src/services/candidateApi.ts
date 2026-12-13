@@ -9,7 +9,9 @@ export interface CandidateConfig {
   prompt_version: number;
   included_agent_ids: string[];
   excluded_agent_ids: string[];
+  excluded_ips: string[];
   last_run_at: string | null;
+  cursor_at: string | null;
   last_error: string | null;
   last_run: Record<string, unknown>;
 }
@@ -46,6 +48,14 @@ export interface CandidateRow {
   evaluation_ids: number[];
   event_count: number;
   decision_source: string;
+  status: string;
+  status_reason: string;
+  max_level: number;
+  observed_count: number;
+  attempt_count: number | null;
+  threshold_count: number | null;
+  legacy_coverage: boolean;
+  block_execution: 'none';
   days_seen: number;
 }
 
@@ -56,7 +66,7 @@ export interface CandidateEvaluation {
   rule_name: string;
   rule_version: number;
   category: string;
-  decision: 'SI' | 'NO';
+  decision: 'SI' | 'NO' | 'PENDIENTE';
   decision_source: string;
   reason: string;
   technical_reason: string | null;
@@ -95,6 +105,11 @@ export interface CandidateSource {
   error: string | null;
 }
 
+export interface MissingOrigin {
+  count: number;
+  examples: {ref:string;at:string;agent_id:string;level:number;description:string}[];
+}
+
 function unpack<T>(response: APIResponse<T>): T {
   if (!response.success || response.data === null || response.data === undefined) {
     throw new Error(response.error || 'Respuesta vacía');
@@ -116,10 +131,14 @@ export const candidateApi = {
   createRule: (body: CandidateRuleInput) => post<CandidateRule>('/candidates/rules', body),
   updateRule: (id: number, body: CandidateRuleInput) => put<CandidateRule>(`/candidates/rules/${id}`, body),
   days: () => get<{ day: string; count: number }[]>('/candidates/days'),
-  daily: (day: string) => get<CandidateRow[]>('/candidates/daily', { day }),
+  daily: (day: string, page = 1, status = '', agentId = '', minLevel = '') =>
+    get<CandidateRow[]>('/candidates/daily', { day, page: String(page),
+      ...(status ? {status} : {}), ...(agentId ? {agent_id:agentId} : {}),
+      ...(minLevel ? {min_level:minLevel} : {}) }),
   history: (ip: string) => get<CandidateHistory>(`/candidates/ip/${encodeURIComponent(ip)}`),
   evaluation: (id: number) => get<CandidateEvaluation>(`/candidates/evaluations/${id}`),
   scan: (day: string, recentMinutes?: number) => post<{ running: boolean; day: string }>('/candidates/scan', {}, { day, ...(recentMinutes ? { recent_minutes: String(recentMinutes) } : {}) }),
   scanStatus: () => get<{ running: boolean; result: Record<string, unknown> | null; error: string | null }>('/candidates/scan/status'),
   sources: () => get<CandidateSource[]>('/candidates/sources'),
+  missingOrigin: (day:string) => get<MissingOrigin>('/candidates/missing-origin', {day}),
 };

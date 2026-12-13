@@ -3,6 +3,7 @@ import httpx
 from fastapi import HTTPException, Request
 
 from services.groq_service import GROQ_BASE_URL
+from services.groq_usage import record_audio_request, record_quota_headers
 
 
 MAX_AUDIO_BYTES = 1024 * 1024
@@ -51,6 +52,8 @@ async def transcribe_clip(request: Request, api_key: str) -> str:
         raise HTTPException(422, "Groq no pudo leer la grabación. Probá grabar de nuevo.")
     if not response.is_success:
         raise HTTPException(502, "Groq no pudo completar la transcripción.")
+    await record_quota_headers("whisper-large-v3", response.headers)
+    await record_audio_request("whisper-large-v3", len(audio))
     try:
         payload = response.json()
     except ValueError:

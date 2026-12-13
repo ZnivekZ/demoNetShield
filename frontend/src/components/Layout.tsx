@@ -44,6 +44,7 @@ import {
   ShieldQuestion,
   CalendarClock,
   Bot,
+  ScrollText,
 } from 'lucide-react';
 import { useState } from 'react';
 import { GlobalSearch } from './common/GlobalSearch';
@@ -54,7 +55,7 @@ import { useBlockIP } from '../hooks/useSecurityActions';
 import { SettingsDrawer } from './common/SettingsDrawer';
 import { useAuthContext } from './auth/AuthContext';
 
-// ── Navigation structure (max 20 items total) ─────────────────
+// ── Navigation structure ────────────────────────────────────────
 const navGroups = [
   {
     label: 'Seguridad',
@@ -68,6 +69,7 @@ const navGroups = [
     items: [
       { to: '/network', icon: Network, label: 'Red', end: true },
       { to: '/network/activity', icon: Activity, label: 'Actividad de red', end: false },
+      { to: '/recolector', icon: ScrollText, label: 'Recolector', end: true },
       { to: '/firewall', icon: Flame, label: 'Firewall', end: false },
       { to: '/blocklist', icon: Ban, label: 'Lista de bloqueo', end: false },
       { to: '/reputation', icon: ShieldQuestion, label: 'Reputación IP', end: false },
@@ -278,7 +280,7 @@ export default function Layout() {
         </header>
 
         {/* Page content */}
-        <div className="flex-1 p-6">
+        <div className="min-w-0 flex-1 p-6">
           <Outlet />
         </div>
       </main>

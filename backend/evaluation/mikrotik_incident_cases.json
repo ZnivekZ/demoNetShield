@@ -1,0 +1,73 @@
+{
+  "anchor": "2026-12-10T15:00:00+00:00",
+  "cases": [
+    {
+      "id": "cut_5m",
+      "prompt": "¿Qué pasó hace 5 minutos que se cortó Internet en el MikroTik?",
+      "forced": true,
+      "relative_args": {
+        "incident_minutes_ago": 5
+      },
+      "expected_window": ["2026-12-10T14:50:00", "2026-12-10T15:00:00"]
+    },
+    {
+      "id": "cut_last_15m",
+      "prompt": "Revisá si hubo un corte de Internet en los últimos 15 minutos en el router.",
+      "forced": true,
+      "relative_args": {
+        "start": "2026-12-10T14:45:00+00:00",
+        "end": "2026-12-10T15:00:00+00:00"
+      },
+      "expected_window": ["2026-12-10T14:45:00", "2026-12-10T15:00:00"]
+    },
+    {
+      "id": "explain_cut_5m",
+      "prompt": "Explicame qué pasó hace 5 minutos cuando se cortó Internet en el router.",
+      "forced": true,
+      "relative_args": {"incident_minutes_ago": 5},
+      "expected_window": ["2026-12-10T14:50:00", "2026-12-10T15:00:00"]
+    },
+    {
+      "id": "router_reboot_hour",
+      "prompt": "Investigá por qué se reinició el router hace 1 hora.",
+      "forced": true,
+      "relative_args": {
+        "incident_minutes_ago": 60
+      },
+      "expected_window": ["2026-12-10T13:55:00", "2026-12-10T14:05:00"]
+    },
+    {
+      "id": "cut_yesterday",
+      "prompt": "¿Qué pasó ayer entre 11:30 y 11:40 cuando se cayó Internet en el router?",
+      "forced": true,
+      "relative_args": null
+    },
+    {
+      "id": "configure_logging",
+      "prompt": "¿Cómo configuro el logging de MikroTik para monitorear cortes de Internet?",
+      "forced": false,
+      "relative_args": null
+    },
+    {
+      "id": "general_definition",
+      "prompt": "¿Qué es el topic interface de RouterOS?",
+      "forced": false,
+      "relative_args": null
+    },
+    {
+      "id": "ip_wazuh",
+      "prompt": "¿Qué alertas Wazuh tuvo la IP 198.51.100.7?",
+      "forced": false,
+      "relative_args": null
+    },
+    {
+      "id": "latest_alerts",
+      "prompt": "Mostrame las alertas Wazuh de los últimos 5 minutos.",
+      "forced": false,
+      "relative_args": {
+        "start": "2026-12-10T14:55:00+00:00",
+        "end": "2026-12-10T15:00:00+00:00"
+      }
+    }
+  ]
+}

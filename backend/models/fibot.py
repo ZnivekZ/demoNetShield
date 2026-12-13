@@ -1,7 +1,7 @@
 """Investigaciones privadas y turnos reproducibles de Fibot."""
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Float, ForeignKey, Index, String, Text, text
+from sqlalchemy import Boolean, JSON, Float, ForeignKey, Index, LargeBinary, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -17,6 +17,7 @@ class FibotChat(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     title: Mapped[str] = mapped_column(String(100))
     created: Mapped[str] = mapped_column(default=now_iso)
+    deleting: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class FibotTurn(Base):
@@ -70,7 +71,31 @@ class FibotProviderUsage(Base):
     model: Mapped[str] = mapped_column(String(100))
     purpose: Mapped[str] = mapped_column(String(30))
     reserved_neurons: Mapped[float] = mapped_column(Float)
+    calculated_neurons: Mapped[float | None] = mapped_column(Float, nullable=True)
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     status: Mapped[str] = mapped_column(String(20), default="reservado")
     created: Mapped[str] = mapped_column(default=now_iso)
+
+
+class FibotAttachment(Base):
+    __tablename__ = "fibot_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    turn_id: Mapped[int] = mapped_column(ForeignKey("fibot_turns.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(160))
+    mime: Mapped[str] = mapped_column(String(32))
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    extracted_text: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[str] = mapped_column(default=now_iso)
+
+
+class FibotMemory(Base):
+    __tablename__ = "fibot_memory"
+    turn_id: Mapped[int] = mapped_column(ForeignKey("fibot_turns.id"), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(index=True)
+    created: Mapped[str] = mapped_column(index=True)
+    question_normalized: Mapped[str] = mapped_column(Text)
+    agents: Mapped[list] = mapped_column(JSON)
+    ip_refs: Mapped[list] = mapped_column(JSON, default=list)
+    facts: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20))

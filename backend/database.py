@@ -93,6 +93,8 @@ async def init_db() -> None:
             inspector = inspect(sync_conn)
             if "rating" not in {c["name"] for c in inspector.get_columns("fibot_turns")}:
                 sync_conn.execute(text("ALTER TABLE fibot_turns ADD COLUMN rating VARCHAR(4)"))
+            if "deleting" not in {c["name"] for c in inspector.get_columns("fibot_chats")}:
+                sync_conn.execute(text("ALTER TABLE fibot_chats ADD COLUMN deleting BOOLEAN NOT NULL DEFAULT 0"))
             # Legacy votes belonged to the chat owner. Preserve the old column as
             # historical data, but serve votes from the per-user table after migration.
             if "fibot_legacy_ratings_migrated" not in inspector.get_table_names():
@@ -106,6 +108,43 @@ async def init_db() -> None:
                     sync_conn.execute(
                         text("ALTER TABLE action_logs ADD COLUMN severity VARCHAR(12) NOT NULL DEFAULT 'info'")
                     )
+            if "candidate_config" in inspector.get_table_names():
+                columns = {c["name"] for c in inspector.get_columns("candidate_config")}
+                if "cursor_at" not in columns:
+                    sync_conn.execute(text("ALTER TABLE candidate_config ADD COLUMN cursor_at DATETIME"))
+                    # The old pilot started disabled. Keep a pause only when its
+                    # last recorded run proves automatic monitoring was active.
+                    sync_conn.execute(text("UPDATE candidate_config SET enabled = 1 WHERE enabled = 0 AND "
+                                           "(last_run_at IS NULL OR last_run_json NOT LIKE '%\"scheduled\": true%')"))
+                if "last_reconcile_at" not in columns:
+                    sync_conn.execute(text("ALTER TABLE candidate_config ADD COLUMN last_reconcile_at DATETIME"))
+                    sync_conn.execute(text("UPDATE candidate_config SET last_reconcile_at = CURRENT_TIMESTAMP"))
+                if "excluded_ips_json" not in columns:
+                    sync_conn.execute(text("ALTER TABLE candidate_config ADD COLUMN excluded_ips_json TEXT NOT NULL DEFAULT '[]'"))
+            if "fibot_provider_usage" in inspector.get_table_names():
+                columns = {c["name"] for c in inspector.get_columns("fibot_provider_usage")}
+                if "calculated_neurons" not in columns:
+                    sync_conn.execute(text("ALTER TABLE fibot_provider_usage ADD COLUMN calculated_neurons FLOAT"))
+            if "block_candidates" in inspector.get_table_names():
+                columns = {c["name"] for c in inspector.get_columns("block_candidates")}
+                additions = {
+                    "status": "VARCHAR(32) NOT NULL DEFAULT 'cumple_criterio'",
+                    "max_level": "INTEGER NOT NULL DEFAULT 0",
+                    "observed_count": "INTEGER NOT NULL DEFAULT 0",
+                    "attempt_count": "INTEGER",
+                    "threshold_count": "INTEGER",
+                    "status_reason": "TEXT NOT NULL DEFAULT ''",
+                    "legacy_coverage": "BOOLEAN NOT NULL DEFAULT 1",
+                }
+                for name, definition in additions.items():
+                    if name not in columns:
+                        sync_conn.execute(text(f"ALTER TABLE block_candidates ADD COLUMN {name} {definition}"))
+                sync_conn.execute(text("UPDATE block_candidates SET status_reason = 'Decisión heredada del piloto; cobertura de alertas incompleta' WHERE legacy_coverage = 1 AND status_reason = ''"))
+            if "candidate_evaluations" in inspector.get_table_names():
+                columns = {c["name"] for c in inspector.get_columns("candidate_evaluations")}
+                if "base_key" not in columns:
+                    sync_conn.execute(text("ALTER TABLE candidate_evaluations ADD COLUMN base_key VARCHAR(64)"))
+                    sync_conn.execute(text("CREATE INDEX IF NOT EXISTS ix_candidate_evaluations_base_key ON candidate_evaluations (base_key)"))
 
         await conn.run_sync(_migrate)
 
@@ -126,6 +165,8 @@ def _register_models() -> None:  # noqa: F401
     from models import block_candidate  # noqa: F401
     from models import fibot  # noqa: F401
     from models import saved_report, prepared_report  # noqa: F401
+    from models import mikrotik_log  # noqa: F401
+    from models import mikrotik_wan_snapshot  # noqa: F401
 
 
 

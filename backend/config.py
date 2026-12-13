@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +38,36 @@ class Settings(BaseSettings):
     # NetShield no empuja nada: los bloqueos quedan en el archivo
     # /blocklist.txt para que el propio MikroTik (o un script) haga pull.
     mikrotik_api_write_enabled: bool = False
+    # El recolector se habilita cuando el lab tenga conectividad al router.
+    mikrotik_log_collector_enabled: bool = False
+    mikrotik_log_poll_seconds: int = Field(30, ge=5, le=3600)
+    mikrotik_log_retention_days: int = Field(90, ge=1, le=3650)
+    mikrotik_log_timezone: str = "America/Argentina/Buenos_Aires"
+    # Historical WAN/DNS samples for incident questions; enabled only with router access.
+    mikrotik_wan_snapshot_enabled: bool = False
+    mikrotik_wan_snapshot_poll_seconds: int = Field(30, ge=5, le=3600)
+    mikrotik_wan_snapshot_retention_days: int = Field(14, ge=1, le=3650)
+    # JSONL handoff on the same host as a Wazuh agent; opt-in and local only.
+    mikrotik_log_wazuh_export_enabled: bool = False
+    mikrotik_log_wazuh_export_path: str = ""
+    mikrotik_log_wazuh_export_poll_seconds: int = Field(5, ge=1, le=3600)
+
+    @field_validator("mikrotik_log_timezone")
+    @classmethod
+    def valid_mikrotik_log_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Zona horaria de MikroTik desconocida") from exc
+        return value
+
+    @model_validator(mode="after")
+    def valid_mikrotik_log_export(self) -> "Settings":
+        if self.mikrotik_log_wazuh_export_enabled:
+            path = self.mikrotik_log_wazuh_export_path
+            if not Path(path).is_absolute() or len(path) > 1024 or "\n" in path:
+                raise ValueError("MIKROTIK_LOG_WAZUH_EXPORT_PATH debe ser una ruta absoluta válida")
+        return self
     # Alcance inicial del panel de actividad. Ampliar si existen otras VLAN/VPN.
     network_activity_cidr: str = "10.2.0.0/16"
 

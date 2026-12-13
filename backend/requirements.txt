@@ -40,6 +40,7 @@ websockets==14.1
 
 # CORS & Security
 python-multipart==0.0.20
+Pillow>=12.1,<13
 
 # Auth
 python-jose[cryptography]==3.3.0

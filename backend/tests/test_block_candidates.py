@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from database import Base
 from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateMissingOrigin, CandidateRule
+from routers import block_candidates as candidate_router
 from services import block_candidate_service as service
 
 
@@ -66,6 +67,36 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
         copies = [service.Event(str(i+10), "8.8.8.8", event.at, "001", "agent", "alerts", "", 0,
                                 "PAM login failed", [], event.log) for i, event in enumerate(events)]
         self.assertEqual(service.attempt_count(rule, events + copies), (5, True))
+
+    async def test_recent_list_uses_alert_times_across_midnight_and_one_row_per_ip(self):
+        events = [service.Event(str(index), ip, at, "009", "zoraxy", "alerts", "5710", 5,
+                                "sshd failed", [], "sshd failed")
+                  for index, (ip, at) in enumerate([
+                      ("198.51.100.1", datetime(2026, 11, 11, 2, 58)),
+                      ("198.51.100.1", datetime(2026, 11, 11, 3, 1)),
+                      ("198.51.100.2", datetime(2026, 11, 11, 2, 58)),
+                      ("198.51.100.3", datetime(2026, 11, 11, 2, 50)),
+                      ("198.51.100.4", datetime(2026, 11, 11, 3, 6)),
+                  ])]
+        events.append(service.Event("stale-high", "198.51.100.2", datetime(2026, 11, 11, 2, 50),
+                                    "008", "patora", "alerts", "5710", 12, "sshd failed", [], "sshd failed"))
+        await service.persist_observations(events)
+        async with self.sessions() as db:
+            with patch.object(candidate_router, "utc_now", return_value=datetime(2026, 11, 11, 3, 5)):
+                response = await candidate_router.daily(
+                    day=date(2026, 11, 11), status=None, agent_id=None, min_level=None,
+                    recent_minutes=10, page=1, page_size=100, db=db)
+                high_level = await candidate_router.daily(
+                    day=date(2026, 11, 11), status=None, agent_id=None, min_level=10,
+                    recent_minutes=10, page=1, page_size=100, db=db)
+                other_agent = await candidate_router.daily(
+                    day=date(2026, 11, 11), status=None, agent_id="008", min_level=None,
+                    recent_minutes=10, page=1, page_size=100, db=db)
+        self.assertEqual([item["ip"] for item in response.data], ["198.51.100.1", "198.51.100.2"])
+        self.assertEqual(response.data[0]["day"], "2026-11-11")
+        self.assertEqual(response.data[1]["day"], "2026-11-10")
+        self.assertEqual(high_level.data, [])
+        self.assertEqual(other_agent.data, [])
 
     async def test_archive_scroll_uses_timestamp_and_reads_all_pages(self):
         requests = []

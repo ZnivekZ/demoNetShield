@@ -165,7 +165,7 @@ módulos a la vez. La traza registra `Perfil de consulta` con versión y perfile
 
 | Perfil | Ejemplos que lo activan | Instrucción añadida |
 | --- | --- | --- |
-| `documentation` | documentación, manual, configurar, procedimiento | Buscar referencias y citar extractos; indicar producto/versión conocidos. |
+| `documentation` | documentación, manual, procedimiento, «cómo hacer» | Buscar referencias y citar extractos; indicar producto/versión conocidos. |
 | `operations` | Wazuh, alerta, log, agente, tráfico | Resolver fechas relativas y mostrar período, fuente y cobertura; consultar solo agentes seleccionados. |
 | `incident` | corte, caída, incidente, «hace N minutos» | Separar secuencia observada, estado actual e hipótesis; no afirmar causa por coincidencia temporal. |
 | `ip` | IP explícita o la palabra «IP» | Investigar destinos, rutas, alertas y reputación por separado. |
@@ -190,7 +190,7 @@ flowchart LR
     R -->|no| O[Fuente operativa o respuesta general]
 ```
 
-Así, «¿cómo configuro Wazuh para leer JSON?» activa documentación y puede
+Así, «¿qué procedimiento sigo para que Wazuh lea JSON?» activa documentación y puede
 usar RAG; «¿cuántas alertas hubo ayer?» necesita una lectura operativa del
 Indexer y agentes; «¿por qué se cayó Internet hace cinco minutos?» fuerza la
 primera investigación temporal MikroTik. Una pregunta mixta puede recuperar
@@ -201,6 +201,9 @@ siempre invoque la herramienta esperada. Se conserva el control del backend
 sobre argumentos, permisos, ventanas y citas. Implementación:
 [fibot_intents.py](../backend/services/fibot_intents.py) y
 [fibot.py](../backend/services/fibot.py).
+El reconocimiento por expresiones regulares es acotado: una paráfrasis puede
+no activar el módulo previsto. Las instrucciones comunes siguen disponibles
+y la batería de formulaciones reales del lab continúa pendiente.
 
 ## 4. Herramientas que puede pedir Fibot
 

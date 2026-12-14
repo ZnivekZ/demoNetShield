@@ -131,10 +131,11 @@ export const candidateApi = {
   createRule: (body: CandidateRuleInput) => post<CandidateRule>('/candidates/rules', body),
   updateRule: (id: number, body: CandidateRuleInput) => put<CandidateRule>(`/candidates/rules/${id}`, body),
   days: () => get<{ day: string; count: number }[]>('/candidates/days'),
-  daily: (day: string, page = 1, status = '', agentId = '', minLevel = '') =>
+  daily: (day: string, page = 1, status = '', agentId = '', minLevel = '', recentMinutes: number | null = null) =>
     get<CandidateRow[]>('/candidates/daily', { day, page: String(page),
       ...(status ? {status} : {}), ...(agentId ? {agent_id:agentId} : {}),
-      ...(minLevel ? {min_level:minLevel} : {}) }),
+      ...(minLevel ? {min_level:minLevel} : {}),
+      ...(recentMinutes !== null ? {recent_minutes:String(recentMinutes)} : {}) }),
   history: (ip: string) => get<CandidateHistory>(`/candidates/ip/${encodeURIComponent(ip)}`),
   evaluation: (id: number) => get<CandidateEvaluation>(`/candidates/evaluations/${id}`),
   scan: (day: string, recentMinutes?: number) => post<{ running: boolean; day: string }>('/candidates/scan', {}, { day, ...(recentMinutes ? { recent_minutes: String(recentMinutes) } : {}) }),

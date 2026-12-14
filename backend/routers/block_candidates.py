@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateMissingOrigin, CandidateRule
+from models.block_candidate import (BlockCandidate, CandidateConfig, CandidateEvaluation,
+                                    CandidateMissingOrigin, CandidateObservation, CandidateRule, utc_now)
 from schemas.common import APIResponse
 from services.block_candidate_service import (config_dict, loads, manual_scan_status, rule_dict,
                                               probe_sources, seed, start_manual_scan)
@@ -207,16 +208,38 @@ async def daily(day: date = Query(...),
                 status: Literal["sin_evaluar", "bajo_umbral", "sin_regla", "pendiente_revision",
                                 "no_recomendada", "cumple_criterio", "excluida"] | None = None,
                 agent_id: str | None = Query(None, pattern=r"^[0-9]{1,10}$"),
-                min_level: int | None = Query(None, ge=0, le=16), page: int = Query(1, ge=1),
+                min_level: int | None = Query(None, ge=0, le=16),
+                recent_minutes: int | None = Query(None, ge=1, le=1440), page: int = Query(1, ge=1),
                 page_size: int = Query(100, ge=1, le=500), db: AsyncSession = Depends(get_db)) -> APIResponse:
-    query = select(BlockCandidate).where(BlockCandidate.day == str(day))
+    if recent_minutes is None:
+        query = select(BlockCandidate).where(BlockCandidate.day == str(day))
+        order = BlockCandidate.last_seen.desc()
+    else:
+        now = utc_now()
+        recent_alerts = select(
+            CandidateObservation.ip, CandidateObservation.day, CandidateObservation.at,
+            func.row_number().over(
+                partition_by=CandidateObservation.ip,
+                order_by=(CandidateObservation.at.desc(), CandidateObservation.id.desc()),
+            ).label("position"),
+        ).where(CandidateObservation.at >= now - timedelta(minutes=recent_minutes),
+                CandidateObservation.at <= now)
+        if agent_id:
+            recent_alerts = recent_alerts.where(CandidateObservation.agent_id == agent_id)
+        if min_level is not None:
+            recent_alerts = recent_alerts.where(CandidateObservation.level >= min_level)
+        latest_alert = recent_alerts.subquery()
+        query = select(BlockCandidate).join(latest_alert, and_(
+            BlockCandidate.ip == latest_alert.c.ip, BlockCandidate.day == latest_alert.c.day,
+        )).where(latest_alert.c.position == 1)
+        order = latest_alert.c.at.desc()
     if status:
         query = query.where(BlockCandidate.status == status)
-    if min_level is not None:
+    if min_level is not None and recent_minutes is None:
         query = query.where(BlockCandidate.max_level >= min_level)
-    if agent_id:
+    if agent_id and recent_minutes is None:
         query = query.where(BlockCandidate.agent_ids_json.like(f'%"{agent_id}"%'))
-    rows = (await db.scalars(query.order_by(BlockCandidate.last_seen.desc())
+    rows = (await db.scalars(query.order_by(order)
                              .offset((page - 1) * page_size).limit(page_size))).all()
     ips = [row.ip for row in rows]
     history = {}

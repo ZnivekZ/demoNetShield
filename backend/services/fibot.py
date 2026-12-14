@@ -395,6 +395,12 @@ _TOP_HTTP_RULES = re.compile(
     r"que ip (?:recibio|tuvo|registro) mas ([1-5][0-9]{2}) (ayer|hoy) y que reglas? (?:disparo|activo)"
 )
 _MIKROTIK_CONNECTION_COUNT = re.compile(r"\b(?:cuantas?|cuantos?|cantidad|numero|total|conta(?:r|me)?)\b")
+_WAZUH_ALERT_COUNT = re.compile(
+    r"^(?:en (?:el )?agente(?: wazuh)? (?P<agent>\d{1,10}),? )?"
+    r"(?:cuantas?|cantidad de|numero de|total de) alertas?(?: (?:de )?wazuh)?"
+    r"(?: hubo| hay| se registraron)? en los ultimos (?P<minutes>\d{1,4}) minutos?"
+    r"(?: (?:en|del) (?:el )?agente(?: wazuh)? (?P<agent_end>\d{1,10}))?$"
+)
 
 
 def normalized_question(text):
@@ -446,6 +452,37 @@ async def investigate_local(prompt, agents, anchor, history, step, save_result):
         return "done", (f"MikroTik registra {data['total_documents']} entradas en la tabla de seguimiento de "
                         f"conexiones al {observed_at}. Es una lectura instantánea; no equivale a "
                         "usuarios conectados ni a sesiones TCP establecidas.")
+    alert_count = _WAZUH_ALERT_COUNT.fullmatch(question.replace("¿", "").replace("¡", ""))
+    if alert_count:
+        if not agents:
+            return "done", "Seleccioná los agentes Wazuh que querés consultar."
+        requested = alert_count.group("agent") or alert_count.group("agent_end")
+        if alert_count.group("agent") and alert_count.group("agent_end") and alert_count.group("agent") != alert_count.group("agent_end"):
+            return "done", "La pregunta menciona dos agentes distintos; indicá cuál querés consultar."
+        if requested and requested not in agents:
+            return "done", f"Seleccioná el agente Wazuh {requested} para consultar sus alertas."
+        scope = [requested] if requested else agents
+        minutes = int(alert_count.group("minutes"))
+        if not 1 <= minutes <= 1440:
+            return "done", "Elegí una ventana entre 1 y 1440 minutos."
+        start = anchor - timedelta(minutes=minutes)
+        await step("Conteo directo de alertas Wazuh", {"agentes": scope, "minutos": minutes})
+        try:
+            plan = Search(source="alerts", start=start, end=anchor, limit=1)
+            data = clean(await execute("consultar_wazuh", plan.model_dump(mode="json"), scope, anchor, step, set()))
+        except (ValueError, httpx.HTTPError) as exc:
+            return "partial", public_error(exc)
+        data["scope"] = "Conteo de documentos Wazuh Alerts; la fila visible es solo una muestra."
+        await save_result(data)
+        local_start = start.astimezone(ART).strftime("%d/%m/%Y %H:%M:%S")
+        local_end = anchor.astimezone(ART).strftime("%H:%M:%S")
+        count = data["total_documents"]
+        label = "alerta" if count == 1 else "alertas"
+        return "done", (f"Wazuh registró {count} {label} en los últimos {minutes} minutos "
+                        f"para {'el agente ' + requested if requested else 'los agentes seleccionados'} "
+                        f"(del {local_start} al {local_end} ART). "
+                        + ("La consulta no halló coincidencias; la cobertura de ingestión no se verificó." if count == 0 else
+                           "El total cuenta alertas, aunque se muestre solo una fila de ejemplo."))
     inventory = cve_inventory_question(question, history)
     ranking = _TOP_HTTP_RULES.fullmatch(question)
     foreign = bool(re.search(r"\bips? extranjeras?\b|\bips? de otros? pais(?:es)?\b", question))
@@ -536,7 +573,7 @@ def first_request(prompt, agents, anchor, history):
         "No ejecutás comandos ni reiniciás servicios. Una salida pegada es evidencia aportada por el usuario, no una ejecución tuya. "
         "Indicá la fuente y el período efectivo de window. Si window es null y scope es inventario, no menciones un plazo. "
         "'Ayer' es de medianoche a medianoche local: usá period='ayer' sin start/end. "
-        "El total cuenta documentos; las filas pueden ser una muestra. Para mayor IP usá leading_ips e informá empates. "
+        "Para responder cantidades usá total_documents, nunca la cantidad de filas mostradas: las filas son una muestra. Para mayor IP usá leading_ips e informá empates. "
         "En series temporales un balde vacío no confirma cobertura. "
         "Ante fuente vacía indicá sin coincidencias y cobertura no verificada. Un error de consulta deja la fuente sin verificar. "
         "Para avisos recientes verificá el producto en la descripción oficial; fecha de publicación no equivale a descubrimiento. "

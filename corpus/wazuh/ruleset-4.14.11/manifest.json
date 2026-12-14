@@ -1,0 +1,1354 @@
+{
+  "source_version": "4.14.11",
+  "source_repository": "https://github.com/wazuh/wazuh",
+  "archive_sha256": "d5367237149c42c3fcf8d182dd5205fcadc9e5eab682cf24711e608490263f53",
+  "generated_at": "2026-12-14T15:00:28.730997+00:00",
+  "rule_count": 4518,
+  "file_count": 168,
+  "files": [
+    {
+      "file": "0010-rules_config.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0010-rules_config.xml",
+      "sha256_xml": "bd8873bc88e8194382320dba9238145daa88c979e7a78e317a68864a3a670e30",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 2766
+    },
+    {
+      "file": "0015-ossec_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0015-ossec_rules.xml",
+      "sha256_xml": "e43f51934158abd1ed20fdbd9ae8d80d53f4e99ab302a33fd56f66da3757d84d",
+      "rules": 63,
+      "chunks": 64,
+      "bytes": 29458
+    },
+    {
+      "file": "0016-wazuh_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0016-wazuh_rules.xml",
+      "sha256_xml": "2272e9fb64739bcc94a3ea5874254e3250e3dd762ae48d1bf3e7b596e4c6ee87",
+      "rules": 31,
+      "chunks": 32,
+      "bytes": 17092
+    },
+    {
+      "file": "0017-wazuh-api_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0017-wazuh-api_rules.xml",
+      "sha256_xml": "30ab40cf89bce321555815cadd09644234d4bf4d5057bfe317bda5659f5d4b30",
+      "rules": 28,
+      "chunks": 29,
+      "bytes": 11063
+    },
+    {
+      "file": "0020-syslog_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0020-syslog_rules.xml",
+      "sha256_xml": "8d3c4f23ad0bcbaafd35b205a2e1ade20521f286366b577ab7f9610b5d7da445",
+      "rules": 119,
+      "chunks": 121,
+      "bytes": 47462
+    },
+    {
+      "file": "0025-sendmail_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0025-sendmail_rules.xml",
+      "sha256_xml": "533e363d05ef1dbcbb26f4df41c466ddef9f2cd099e21eb2364d0f32a7eaafec",
+      "rules": 19,
+      "chunks": 20,
+      "bytes": 10184
+    },
+    {
+      "file": "0030-postfix_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0030-postfix_rules.xml",
+      "sha256_xml": "0ff8d4195e40a225f58a4ca15d6d8b36c0b0a30a97663c6793599f164a5ea98c",
+      "rules": 27,
+      "chunks": 29,
+      "bytes": 14384
+    },
+    {
+      "file": "0035-spamd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0035-spamd_rules.xml",
+      "sha256_xml": "9c0fd1a5ded7b72f0e17725836b8e9eeb8a53cebb94013d8964fd1a7baafdeba",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 1724
+    },
+    {
+      "file": "0040-imapd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0040-imapd_rules.xml",
+      "sha256_xml": "47dbff8beb48e456f4dea6148186d69b6cbce566fba4c17ca090d9b03b7273a8",
+      "rules": 5,
+      "chunks": 7,
+      "bytes": 3170
+    },
+    {
+      "file": "0045-mailscanner_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0045-mailscanner_rules.xml",
+      "sha256_xml": "989b8f18c2d316afadf5f6a427ddbc57498187f0f46e53bd10e90b9323d0eed0",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 2600
+    },
+    {
+      "file": "0050-ms-exchange_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0050-ms-exchange_rules.xml",
+      "sha256_xml": "45c9905134d25cbd852cb001264e749885f458240e3adeeb1841adeffadc478d",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 2982
+    },
+    {
+      "file": "0055-courier_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0055-courier_rules.xml",
+      "sha256_xml": "45a883a416f643aa8964875e53b99174660c1e1efb657840acf72e1b6bbf86f1",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 4146
+    },
+    {
+      "file": "0065-pix_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0065-pix_rules.xml",
+      "sha256_xml": "1909ee253dcee9986bb64acd0fd50bb6b28f91b1c7df780111ebc1346a552f04",
+      "rules": 33,
+      "chunks": 34,
+      "bytes": 14793
+    },
+    {
+      "file": "0070-netscreenfw_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0070-netscreenfw_rules.xml",
+      "sha256_xml": "a9d2cddd1420b6ea860ff98f8838c46e84f3698bac7e774fb69c606db5380c5e",
+      "rules": 16,
+      "chunks": 17,
+      "bytes": 7473
+    },
+    {
+      "file": "0075-cisco-ios_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0075-cisco-ios_rules.xml",
+      "sha256_xml": "810b5740f036e67099a9d1986e4444f19aa757cddbc187e8dd08c3519c854740",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 5571
+    },
+    {
+      "file": "0080-sonicwall_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0080-sonicwall_rules.xml",
+      "sha256_xml": "cb87fa05e6f0be1289e1d18da20f40dd913190315665b5eb335e7c234ac592b1",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 5121
+    },
+    {
+      "file": "0085-pam_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0085-pam_rules.xml",
+      "sha256_xml": "ca12ba9fd871f5596af0dbb33f2913e60b18e4dae745ff0ae8b77dee8bb1e730",
+      "rules": 15,
+      "chunks": 16,
+      "bytes": 7314
+    },
+    {
+      "file": "0090-telnetd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0090-telnetd_rules.xml",
+      "sha256_xml": "4e70140909da80abb423dabaee5dff087256831e4491a2782542320165c3a7a2",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 3285
+    },
+    {
+      "file": "0095-sshd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0095-sshd_rules.xml",
+      "sha256_xml": "4c360a2693ded4dc272ff91d83e411a674bb185b52b7b6b480f81afe71b3b430",
+      "rules": 63,
+      "chunks": 64,
+      "bytes": 27962
+    },
+    {
+      "file": "0100-solaris_bsm_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0100-solaris_bsm_rules.xml",
+      "sha256_xml": "650973e1364eec41ab1446c9e4fe813fee1affe9555d1e42c63494f23dfa9772",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 3749
+    },
+    {
+      "file": "0105-asterisk_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0105-asterisk_rules.xml",
+      "sha256_xml": "95f924ed44373cf55ea715a9c65905b3f5cbbbdbcb5835af9c05df99f92f1d77",
+      "rules": 15,
+      "chunks": 16,
+      "bytes": 8151
+    },
+    {
+      "file": "0110-ms_dhcp_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0110-ms_dhcp_rules.xml",
+      "sha256_xml": "f8a4e37fd811ae2649138bc91213df0bd9a3b72ecdcb883eb12bdb69b1e90977",
+      "rules": 49,
+      "chunks": 50,
+      "bytes": 18432
+    },
+    {
+      "file": "0115-arpwatch_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0115-arpwatch_rules.xml",
+      "sha256_xml": "3f93a5a47cd8f1761ee25a1d21a99e6bbcc883a509f8db68fba16336401fd4cd",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 5055
+    },
+    {
+      "file": "0120-symantec-av_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0120-symantec-av_rules.xml",
+      "sha256_xml": "5e98c2b4f5767fd2ceb2238dd95acbd13f1edb4dd09800644fa9469050abf76a",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 2402
+    },
+    {
+      "file": "0125-symantec-ws_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0125-symantec-ws_rules.xml",
+      "sha256_xml": "8a6f79691fb10844c6f4b399c27c9d0eb47fed4199faffb69cf8d4f0e0116d43",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 2763
+    },
+    {
+      "file": "0130-trend-osce_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0130-trend-osce_rules.xml",
+      "sha256_xml": "cbe8ef1d04ba1b408294f53f35c21d24858bef6180d52a1cac2b1d943333adbe",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 3034
+    },
+    {
+      "file": "0135-hordeimp_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0135-hordeimp_rules.xml",
+      "sha256_xml": "0bd303173e037f10392d4052598d6bca4c4dc4eb202c000564882d785228a9d9",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 4420
+    },
+    {
+      "file": "0140-roundcube_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0140-roundcube_rules.xml",
+      "sha256_xml": "afbb6596e89d7cea35e4aa3c4d1b7018610a1cb64e9c34233c6c61145c7a50ef",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 2818
+    },
+    {
+      "file": "0145-wordpress_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0145-wordpress_rules.xml",
+      "sha256_xml": "a1d212cd76d0a3f8d5b8d2d35cbf9ddb91cd4fcb81db6806fd695ebaa4440ed2",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 4101
+    },
+    {
+      "file": "0150-cimserver_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0150-cimserver_rules.xml",
+      "sha256_xml": "c336c1e426ec4d9fb3e19aa005c160bd7e680bed36ff7295b5941b5257811c9b",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2174
+    },
+    {
+      "file": "0155-dovecot_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0155-dovecot_rules.xml",
+      "sha256_xml": "ff9666beea7b82c3c8d75e3e1e2351f5ee28553377f261d8760b5d96eff67f47",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 6247
+    },
+    {
+      "file": "0160-vmpop3d_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0160-vmpop3d_rules.xml",
+      "sha256_xml": "ad31cb40e9f86321082e8b6c13fb8ded84535f1ffd1e33a750cca81951fe0d88",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2294
+    },
+    {
+      "file": "0165-vpopmail_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0165-vpopmail_rules.xml",
+      "sha256_xml": "fac3da48078ccbad36461a5b0d72acc7cd06136185c4c7164adb2c1b9fa6fb7f",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 5145
+    },
+    {
+      "file": "0170-ftpd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0170-ftpd_rules.xml",
+      "sha256_xml": "a0c70daedc7398955ff44365bdd3e1d9e94c5543876bacbd29609ace94af0ddc",
+      "rules": 14,
+      "chunks": 15,
+      "bytes": 6781
+    },
+    {
+      "file": "0175-proftpd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0175-proftpd_rules.xml",
+      "sha256_xml": "7e40331fed3740e46dc7a8d39d9145654920268b45c6ce46cf585495452bef38",
+      "rules": 26,
+      "chunks": 27,
+      "bytes": 13110
+    },
+    {
+      "file": "0180-pure-ftpd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0180-pure-ftpd_rules.xml",
+      "sha256_xml": "523a7c57271a3538358f5136fcfe9e044e93e5dd1db635e297c4af3f16689d26",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 5899
+    },
+    {
+      "file": "0185-vsftpd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0185-vsftpd_rules.xml",
+      "sha256_xml": "c9f3a7fdd14b216e70051571113cb70105fa76d232b5b7e1b509120ad37dadbb",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 3961
+    },
+    {
+      "file": "0190-ms_ftpd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0190-ms_ftpd_rules.xml",
+      "sha256_xml": "6c3eeaa6cd50ec35cf83a00b5f7a50f738c3cc9b8e5adc38d4d87e4ce8d81e09",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 4550
+    },
+    {
+      "file": "0195-named_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0195-named_rules.xml",
+      "sha256_xml": "208c12ec17a418f0b0891ea81ef0715c70383bc5296b7893dafc721ea2241a16",
+      "rules": 49,
+      "chunks": 50,
+      "bytes": 19826
+    },
+    {
+      "file": "0200-smbd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0200-smbd_rules.xml",
+      "sha256_xml": "c6df8d286480c1d2ed0020daf81a2dcce266b620f76f8af7605b7f3f393ec389",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 5538
+    },
+    {
+      "file": "0205-racoon_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0205-racoon_rules.xml",
+      "sha256_xml": "4b98d3fecf46563822adb785049f021eedc57a6a5bd691b04c8e56f170f5692e",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 4542
+    },
+    {
+      "file": "0210-vpn_concentrator_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0210-vpn_concentrator_rules.xml",
+      "sha256_xml": "454e24ff93e91bb04f931294ef0572278b1803d608e5f8917ad46c0c8f578f34",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 3478
+    },
+    {
+      "file": "0215-policy_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0215-policy_rules.xml",
+      "sha256_xml": "13bf50aea23805d581a8284e91b0793d14c3a3b9ab511421d46767c0655574e8",
+      "rules": 2,
+      "chunks": 3,
+      "bytes": 1993
+    },
+    {
+      "file": "0220-msauth_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0220-msauth_rules.xml",
+      "sha256_xml": "7e35a425c2db07614cc92d90ae850be736c167e3034ede425fc6eaa54a517544",
+      "rules": 124,
+      "chunks": 126,
+      "bytes": 77407
+    },
+    {
+      "file": "0225-mcafee_av_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0225-mcafee_av_rules.xml",
+      "sha256_xml": "cb0172de3e96794f83762610100ba07101ed6c778ebada191337ba28af9785e3",
+      "rules": 16,
+      "chunks": 18,
+      "bytes": 9339
+    },
+    {
+      "file": "0230-ms-se_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0230-ms-se_rules.xml",
+      "sha256_xml": "d3b5cc8342eeb53cd1c57cbf1a81fd9b60563f3ae34d1592806fc92d3522a0bc",
+      "rules": 20,
+      "chunks": 21,
+      "bytes": 9847
+    },
+    {
+      "file": "0235-vmware_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0235-vmware_rules.xml",
+      "sha256_xml": "cdf9081da519502bdcf2343f25e404377dc582ebf51c58d21a2a181bb674f1f2",
+      "rules": 20,
+      "chunks": 21,
+      "bytes": 9234
+    },
+    {
+      "file": "0240-ids_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0240-ids_rules.xml",
+      "sha256_xml": "16faaa4ecf46ca357f7cc82c8bf0ad4391cc975fb24d5a4d87fad356e6a1964a",
+      "rules": 8,
+      "chunks": 10,
+      "bytes": 4267
+    },
+    {
+      "file": "0245-web_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0245-web_rules.xml",
+      "sha256_xml": "1226e135a5298826a60910c501c7146ff0297ae61d6cc7d8e592f818dccfdca2",
+      "rules": 33,
+      "chunks": 34,
+      "bytes": 17362
+    },
+    {
+      "file": "0250-apache_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0250-apache_rules.xml",
+      "sha256_xml": "5522f3a8f7aa1c036266da63b999b7c85c2ab9c1c8d8e91a66f4bc9d8e103071",
+      "rules": 40,
+      "chunks": 41,
+      "bytes": 20026
+    },
+    {
+      "file": "0255-zeus_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0255-zeus_rules.xml",
+      "sha256_xml": "2b5819e93eedc3ff6f299117e31d96491b022336728362f5482ae5016f48a926",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 3617
+    },
+    {
+      "file": "0260-nginx_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0260-nginx_rules.xml",
+      "sha256_xml": "f49b8c8bfb0b8f42440d1b9b02234afda11ec2c8c2ee57347d438bf05ddd6572",
+      "rules": 17,
+      "chunks": 18,
+      "bytes": 7548
+    },
+    {
+      "file": "0265-php_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0265-php_rules.xml",
+      "sha256_xml": "1a1da5deca6c0e6c6362b20f5251da782a9531066c37ed1c685f31996de09ea0",
+      "rules": 13,
+      "chunks": 14,
+      "bytes": 6058
+    },
+    {
+      "file": "0270-web_appsec_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0270-web_appsec_rules.xml",
+      "sha256_xml": "0236ec0151ee765d516f31f34cc50625645da7a77806f6d26cf5eac47e84783b",
+      "rules": 20,
+      "chunks": 21,
+      "bytes": 12294
+    },
+    {
+      "file": "0275-squid_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0275-squid_rules.xml",
+      "sha256_xml": "c108a735a970bfb5068bbfed49b011ff837303fc73a7b0e5d30bf0a8804c1c9e",
+      "rules": 22,
+      "chunks": 24,
+      "bytes": 12604
+    },
+    {
+      "file": "0280-attack_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0280-attack_rules.xml",
+      "sha256_xml": "9b7dab74024f88fd524db5be3150af3d21b09529ce2165b60227795cc2138a32",
+      "rules": 13,
+      "chunks": 15,
+      "bytes": 8872
+    },
+    {
+      "file": "0285-systemd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0285-systemd_rules.xml",
+      "sha256_xml": "aa05d9da17c3816b6a6d9eeda2bc8a4c682785bcdadc41176efd2e95909e127e",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 3001
+    },
+    {
+      "file": "0290-firewalld_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0290-firewalld_rules.xml",
+      "sha256_xml": "cc7ffe182c2a9c2f7227cfa5214abad909cb638946b75de1270826500074c19c",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 2076
+    },
+    {
+      "file": "0295-mysql_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0295-mysql_rules.xml",
+      "sha256_xml": "84a2658f7c46a89b3967b01a7944c956c55a21877cbdfcea1280ccb450b1bc5f",
+      "rules": 13,
+      "chunks": 14,
+      "bytes": 6493
+    },
+    {
+      "file": "0300-postgresql_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0300-postgresql_rules.xml",
+      "sha256_xml": "91fcea746212d2ad59c2b29785254f03847a8022f937fc6053307dc0dc69e0e1",
+      "rules": 13,
+      "chunks": 14,
+      "bytes": 6163
+    },
+    {
+      "file": "0305-dropbear_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0305-dropbear_rules.xml",
+      "sha256_xml": "b2279078a5612a302fdf89fe8e27b8cbcd69dc37131e8ec472f328df9051e648",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 7111
+    },
+    {
+      "file": "0310-openbsd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0310-openbsd_rules.xml",
+      "sha256_xml": "1e74b7093ce66160d90b0b253305670082a1934d29392f5d607f41588f5c2da9",
+      "rules": 44,
+      "chunks": 45,
+      "bytes": 16419
+    },
+    {
+      "file": "0315-apparmor_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0315-apparmor_rules.xml",
+      "sha256_xml": "5229283d063a3cc8f40e5d15bdeae3c0b8da12955a7f153b352f735e7d178abc",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 2602
+    },
+    {
+      "file": "0320-clam_av_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0320-clam_av_rules.xml",
+      "sha256_xml": "1c5e1c3182236616b1fb52787f4652bec28d903c756ccffd463c7e451d8413ed",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 5259
+    },
+    {
+      "file": "0325-opensmtpd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0325-opensmtpd_rules.xml",
+      "sha256_xml": "35a9599d2a0049b683ec01d98eadde47764496b3957f30f12d051bc57ce9f6b2",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 3599
+    },
+    {
+      "file": "0330-sysmon_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0330-sysmon_rules.xml",
+      "sha256_xml": "da1601cca421894e8c2246adf837ecbddc0e4089ad871b0774f0df030fb6f237",
+      "rules": 39,
+      "chunks": 40,
+      "bytes": 17623
+    },
+    {
+      "file": "0335-unbound_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0335-unbound_rules.xml",
+      "sha256_xml": "4202d875200076c82035521c624c4dc9c8d6f46d2c5e29e48dc2099b714b5d86",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 2536
+    },
+    {
+      "file": "0340-puppet_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0340-puppet_rules.xml",
+      "sha256_xml": "07b117e02e6ef4a587bda1d7c59029440eabb6ae8c10f971d792524b2b1ec919",
+      "rules": 28,
+      "chunks": 29,
+      "bytes": 11323
+    },
+    {
+      "file": "0345-netscaler_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0345-netscaler_rules.xml",
+      "sha256_xml": "f1c08936aa04ad8d46bee10dde771ec699b88b3c225c813647d9521b06517b70",
+      "rules": 41,
+      "chunks": 42,
+      "bytes": 21026
+    },
+    {
+      "file": "0350-amazon_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0350-amazon_rules.xml",
+      "sha256_xml": "f0ceff010b0d7aaeaa18eea66e2130aef69b76661e9071839f417f79b55c9475",
+      "rules": 67,
+      "chunks": 68,
+      "bytes": 33689
+    },
+    {
+      "file": "0360-serv-u_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0360-serv-u_rules.xml",
+      "sha256_xml": "11927d4e7216a17ded450a432bb51c384268e9d1123fd5f2c07945b03b020401",
+      "rules": 25,
+      "chunks": 26,
+      "bytes": 11775
+    },
+    {
+      "file": "0365-auditd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0365-auditd_rules.xml",
+      "sha256_xml": "026f9aeab3c170b9154ec1bb306688d17d3059a97147d6472715fe66b28fc39f",
+      "rules": 44,
+      "chunks": 45,
+      "bytes": 21998
+    },
+    {
+      "file": "0375-usb_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0375-usb_rules.xml",
+      "sha256_xml": "e638373ff2ac4961d78d0101711b23d7d1571b7802f05b9491cb0c3d4528ee91",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 1730
+    },
+    {
+      "file": "0380-redis_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0380-redis_rules.xml",
+      "sha256_xml": "331f7ef5ba5a08cc770fd51d05c709f7d6c50eff85ee0501924f3d4fb42b9c30",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 2726
+    },
+    {
+      "file": "0385-oscap_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0385-oscap_rules.xml",
+      "sha256_xml": "0ae6665d3fdd12905b7ffcec4d1d9c619419b1745cdd6f1ee051fadac62c2435",
+      "rules": 38,
+      "chunks": 39,
+      "bytes": 16924
+    },
+    {
+      "file": "0390-fortiddos_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0390-fortiddos_rules.xml",
+      "sha256_xml": "1204eed2cb99485354868969900d19730b37de44b895f182da8c730bdf50520e",
+      "rules": 104,
+      "chunks": 105,
+      "bytes": 43048
+    },
+    {
+      "file": "0391-fortigate_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0391-fortigate_rules.xml",
+      "sha256_xml": "15a4ad7c1c4004d7fbdd23dd6bb3fb9c062786dd1355ded25f8b9f9778bb72fa",
+      "rules": 79,
+      "chunks": 80,
+      "bytes": 32158
+    },
+    {
+      "file": "0392-fortimail_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0392-fortimail_rules.xml",
+      "sha256_xml": "f0a1fdadadb07cf1b71694ec20030e0f79fc0883db14e51e2503d38c01658137",
+      "rules": 82,
+      "chunks": 83,
+      "bytes": 32079
+    },
+    {
+      "file": "0393-fortiauth_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0393-fortiauth_rules.xml",
+      "sha256_xml": "f6c853a9f8fdde515469339044a06a501cb367c155850cd9f5178afa480520be",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 3097
+    },
+    {
+      "file": "0395-hp_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0395-hp_rules.xml",
+      "sha256_xml": "f7abb997404903d4aa0e6d80742b008074f381f615621d9a3608255c02ad6f1b",
+      "rules": 11,
+      "chunks": 12,
+      "bytes": 4815
+    },
+    {
+      "file": "0400-openvpn_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0400-openvpn_rules.xml",
+      "sha256_xml": "565b429b6ffc7d0ea391a39b4be9688d1f6fce57f10a69b0f437823f56a05a20",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 3885
+    },
+    {
+      "file": "0405-rsa-auth-manager_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0405-rsa-auth-manager_rules.xml",
+      "sha256_xml": "96bd0a3d0bed8b618f496f30293cf239285ccf79bc165856e49c9b4f6dadb473",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 3443
+    },
+    {
+      "file": "0410-imperva_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0410-imperva_rules.xml",
+      "sha256_xml": "03296274f16c37b78204e87fe3160b18230016a234fcca86419a5375da51ef7d",
+      "rules": 2,
+      "chunks": 3,
+      "bytes": 1415
+    },
+    {
+      "file": "0415-sophos_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0415-sophos_rules.xml",
+      "sha256_xml": "2070936787832fbd5c8f3cc281915f2026256ead3f726fd3c9697de5cd353fa2",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 4493
+    },
+    {
+      "file": "0420-freeipa_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0420-freeipa_rules.xml",
+      "sha256_xml": "142a089bf4c9e74b53e099492dee1918d7319ff94498ca46f6add599405ed5c2",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 2144
+    },
+    {
+      "file": "0425-cisco-estreamer_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0425-cisco-estreamer_rules.xml",
+      "sha256_xml": "83644affea5d725fc3f02587d742f24cfdc9c76f113700f2024e9c8416360831",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 4051
+    },
+    {
+      "file": "0430-ms_wdefender_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0430-ms_wdefender_rules.xml",
+      "sha256_xml": "f122e0c149023fbb87bc2f0f516a9bc830414f8febbc3b00ee885cd9dfbf483f",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2053
+    },
+    {
+      "file": "0435-ms_logs_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0435-ms_logs_rules.xml",
+      "sha256_xml": "93e8268355d60fe9bd9d01c6259441f03c73e9ec9310fb1fc6c0390ca8a427fe",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2146
+    },
+    {
+      "file": "0440-ms_sqlserver_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0440-ms_sqlserver_rules.xml",
+      "sha256_xml": "49eac1abb60c775f9a1eee65d4b2206e151bf9e601a76041eacb74078bd55310",
+      "rules": 11,
+      "chunks": 12,
+      "bytes": 5332
+    },
+    {
+      "file": "0445-identity_guard_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0445-identity_guard_rules.xml",
+      "sha256_xml": "4b6d0233355c7785c2f5462872e49d2537ecbddb574407e9d07b9cbf6e24c6c8",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2405
+    },
+    {
+      "file": "0450-mongodb_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0450-mongodb_rules.xml",
+      "sha256_xml": "5f0dd97f39ed54a49fbf7a2f713ee15c3480c701125d80c8279eaa0fdcd1941e",
+      "rules": 12,
+      "chunks": 13,
+      "bytes": 5741
+    },
+    {
+      "file": "0455-docker_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0455-docker_rules.xml",
+      "sha256_xml": "732ea654744e79bdab0b7cf1f280a73dd13ed89adc058037ae9a7e06c14589c1",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 3203
+    },
+    {
+      "file": "0460-jenkins_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0460-jenkins_rules.xml",
+      "sha256_xml": "8ecce36ecef3f3b4f1e6ef6d77175c8d7ad34b91b5d7d9d79db80afb3ec2e9ae",
+      "rules": 6,
+      "chunks": 7,
+      "bytes": 2809
+    },
+    {
+      "file": "0470-vshell_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0470-vshell_rules.xml",
+      "sha256_xml": "4b2166f57b2f951d92f1e03cf9d6bed35e1fdfe24c4dc8157b5dc346dac47c2e",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 4535
+    },
+    {
+      "file": "0475-suricata_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0475-suricata_rules.xml",
+      "sha256_xml": "5f37a051279f9d6a83b45b1ba35c1bc0eb66d0d1393d457939c576a81086261c",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 2560
+    },
+    {
+      "file": "0480-qualysguard_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0480-qualysguard_rules.xml",
+      "sha256_xml": "271e3a94c18d025a053679633c1ca5064d16df78a81991bdf9214cd4f12766f9",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 3771
+    },
+    {
+      "file": "0485-cylance_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0485-cylance_rules.xml",
+      "sha256_xml": "4fe8c0c67da9395747ba5408b883bc3f7044600e53134c91608729f3d6032a44",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 4893
+    },
+    {
+      "file": "0490-virustotal_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0490-virustotal_rules.xml",
+      "sha256_xml": "574318453e06e9b43534272960caa1ff9aba2a1afcde7126e5302b4b0072eaf7",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 4011
+    },
+    {
+      "file": "0495-proxmox-ve_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0495-proxmox-ve_rules.xml",
+      "sha256_xml": "185f6ac667a830ae18e7b1286fafce7c4fcc46ac417b4e2b852b9ff2ee069414",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 2775
+    },
+    {
+      "file": "0500-owncloud_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0500-owncloud_rules.xml",
+      "sha256_xml": "90d1438e2d06f0f10a8fe6ffa4d08149cf19b8c4449ecbb8579a525a3fef6f7c",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 4867
+    },
+    {
+      "file": "0505-vuls_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0505-vuls_rules.xml",
+      "sha256_xml": "c005d51210ad512a8694e4c44956d4658d4eaff87a3906d7c083e72b7c75ba57",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 5410
+    },
+    {
+      "file": "0510-ciscat_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0510-ciscat_rules.xml",
+      "sha256_xml": "4f5f3f780713e3a6c691f311bd9f12ee7eaebb0c9dfd854c31d75c34c1386dbd",
+      "rules": 27,
+      "chunks": 28,
+      "bytes": 11955
+    },
+    {
+      "file": "0515-exim_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0515-exim_rules.xml",
+      "sha256_xml": "9cd1f885e7e4e457b5a766e55c3e7bc6ae87bb108c74b352255d9b7df4f650ed",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 3996
+    },
+    {
+      "file": "0520-vulnerability-detector_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0520-vulnerability-detector_rules.xml",
+      "sha256_xml": "bcc4ba17601f95d5d48570abf96b5bc695a7176cbb2c547dad60ba40cc46fb9f",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 4671
+    },
+    {
+      "file": "0525-openvas_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0525-openvas_rules.xml",
+      "sha256_xml": "6849867191759631958fc5fbca9e2c198d88ffec97fb30c96028462994688e28",
+      "rules": 15,
+      "chunks": 16,
+      "bytes": 6612
+    },
+    {
+      "file": "0530-mysql_audit_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0530-mysql_audit_rules.xml",
+      "sha256_xml": "22cf494e2a0777dc0d7ba0fb455393f509b6269756cf29c6dc29f12c663abb66",
+      "rules": 16,
+      "chunks": 17,
+      "bytes": 10678
+    },
+    {
+      "file": "0535-mariadb_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0535-mariadb_rules.xml",
+      "sha256_xml": "be390c71ad6d2aedaa808dcf92665621dae013a850fb2452f356319f692b3497",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 2621
+    },
+    {
+      "file": "0540-pfsense_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0540-pfsense_rules.xml",
+      "sha256_xml": "6a4809a9162428e007ccf8c349936464d3d5c33f6823569b2e375d977bb41c69",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2196
+    },
+    {
+      "file": "0545-osquery_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0545-osquery_rules.xml",
+      "sha256_xml": "de7b659c818696f674a26ce0fa605abe629cd0a92c87f558315133d72bdb0ae4",
+      "rules": 174,
+      "chunks": 175,
+      "bytes": 99699
+    },
+    {
+      "file": "0550-kaspersky_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0550-kaspersky_rules.xml",
+      "sha256_xml": "28464342ba402e4250f45fd8909b7fe254c9d9f71aa4836cc93cdd7c3c7bfb8f",
+      "rules": 1,
+      "chunks": 2,
+      "bytes": 1231
+    },
+    {
+      "file": "0555-azure_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0555-azure_rules.xml",
+      "sha256_xml": "506e31890ea4914f97696c44a048dbf092595ef4a3914a2a0683795d7a95348d",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 3120
+    },
+    {
+      "file": "0560-docker_integration_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0560-docker_integration_rules.xml",
+      "sha256_xml": "9600127afcac83cd937c64a7e5c7d6230a9e860d432fcbc148a58654c1da435e",
+      "rules": 59,
+      "chunks": 60,
+      "bytes": 31199
+    },
+    {
+      "file": "0565-ms_ipsec_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0565-ms_ipsec_rules.xml",
+      "sha256_xml": "5c2e457dbc4fe7ffaa1b50bf654df897a5e5e0a33700d9763d596f1ee17f50cf",
+      "rules": 18,
+      "chunks": 19,
+      "bytes": 8230
+    },
+    {
+      "file": "0570-sca_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0570-sca_rules.xml",
+      "sha256_xml": "e180fb73e976ac82e1651c9ca69139b0c1ce4aaadec32073044d6c00e9209248",
+      "rules": 16,
+      "chunks": 17,
+      "bytes": 7203
+    },
+    {
+      "file": "0575-win-base_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0575-win-base_rules.xml",
+      "sha256_xml": "8dade6bd635f7b701878c6b31bc07d1b99169bdd66f106d665252309bd67843f",
+      "rules": 19,
+      "chunks": 20,
+      "bytes": 8307
+    },
+    {
+      "file": "0580-win-security_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0580-win-security_rules.xml",
+      "sha256_xml": "134ee598dd7897f3f3a056272c13bafe9ab6b69620b272cab292b9853f7a5602",
+      "rules": 130,
+      "chunks": 132,
+      "bytes": 80138
+    },
+    {
+      "file": "0585-win-application_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0585-win-application_rules.xml",
+      "sha256_xml": "181a64995c86ad17226dec8d99f3ea61cb05ebbaa1b8d704f639147a97f6d7bc",
+      "rules": 473,
+      "chunks": 475,
+      "bytes": 195961
+    },
+    {
+      "file": "0590-win-system_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0590-win-system_rules.xml",
+      "sha256_xml": "016986ca249c8b73b4f553013140fe62b847fb14c080d0a45ba9dcad448f6664",
+      "rules": 39,
+      "chunks": 41,
+      "bytes": 17991
+    },
+    {
+      "file": "0595-win-sysmon_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0595-win-sysmon_rules.xml",
+      "sha256_xml": "29f3cd9499cb1e6a732e5d5755cad87df3e3b6fe2442a990c5e591360202dfc5",
+      "rules": 56,
+      "chunks": 58,
+      "bytes": 26087
+    },
+    {
+      "file": "0600-win-wdefender_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0600-win-wdefender_rules.xml",
+      "sha256_xml": "1e104d58628c5822358353306611db77a822ce39d561a066a42820a8bc139e05",
+      "rules": 113,
+      "chunks": 115,
+      "bytes": 66874
+    },
+    {
+      "file": "0601-win-vipre_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0601-win-vipre_rules.xml",
+      "sha256_xml": "32c035c92ca2237e59e2f4940c7ca2cf6697b05250e4f3849a492e594bf7726c",
+      "rules": 67,
+      "chunks": 68,
+      "bytes": 24742
+    },
+    {
+      "file": "0602-win-wfirewall_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0602-win-wfirewall_rules.xml",
+      "sha256_xml": "c9f8a98598ed60595013c7c0a114a4d81f1f3e772d77fe5b43f6fb223201eb00",
+      "rules": 10,
+      "chunks": 12,
+      "bytes": 6875
+    },
+    {
+      "file": "0605-win-mcafee_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0605-win-mcafee_rules.xml",
+      "sha256_xml": "2e2c504db45c8f662e7b792aa7cc1aabcd5018080c63e4899d9e529cd8bc70ed",
+      "rules": 19,
+      "chunks": 21,
+      "bytes": 11042
+    },
+    {
+      "file": "0610-win-ms_logs_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0610-win-ms_logs_rules.xml",
+      "sha256_xml": "1e2af432035690a18d7d8aebd8ae5039afbbbe046b536071b99065bbbf23c235",
+      "rules": 11,
+      "chunks": 13,
+      "bytes": 5319
+    },
+    {
+      "file": "0615-win-ms-se_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0615-win-ms-se_rules.xml",
+      "sha256_xml": "aa74144397ed9f52e42b37f0b41938ce8bf73a90b99915950a40c157aced64c5",
+      "rules": 19,
+      "chunks": 21,
+      "bytes": 10721
+    },
+    {
+      "file": "0620-win-generic_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0620-win-generic_rules.xml",
+      "sha256_xml": "e86dba81255d1353a47748877f279988999c4328f10a7012a39700d5baaa2a38",
+      "rules": 11,
+      "chunks": 13,
+      "bytes": 6800
+    },
+    {
+      "file": "0625-cisco-asa_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0625-cisco-asa_rules.xml",
+      "sha256_xml": "a3cc65b4a8e016c748e2cdd7ed68b05e5084712b8c45adcd36743f81525cdb1e",
+      "rules": 34,
+      "chunks": 35,
+      "bytes": 14191
+    },
+    {
+      "file": "0625-mcafee_epo_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0625-mcafee_epo_rules.xml",
+      "sha256_xml": "150f32cbaf4ad747459766f60260981bb3510297009369e0f7525ed3acad32de",
+      "rules": 2,
+      "chunks": 3,
+      "bytes": 1342
+    },
+    {
+      "file": "0630-nextcloud_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0630-nextcloud_rules.xml",
+      "sha256_xml": "73893bf4ab33edf4eabe30eb3f853777fa0cf4340bcf74e32b6ae5a2218786ff",
+      "rules": 17,
+      "chunks": 18,
+      "bytes": 8192
+    },
+    {
+      "file": "0635-owlh-zeek_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0635-owlh-zeek_rules.xml",
+      "sha256_xml": "f2aa0c471aad827a859c30aa4fb6f451615b997b6e84e30860fba643d7dff5c1",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 1860
+    },
+    {
+      "file": "0640-junos_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0640-junos_rules.xml",
+      "sha256_xml": "559f3fe2f613c39581cd9cbce489014c2b6e3335daebe5e17b520df31f1359d5",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 1823
+    },
+    {
+      "file": "0675-panda-paps_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0675-panda-paps_rules.xml",
+      "sha256_xml": "1145710f9788e2d4385e472e3212f5bac3b421aaacbc5da1f947d865d443cbdf",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 3917
+    },
+    {
+      "file": "0680-checkpoint-smart1_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0680-checkpoint-smart1_rules.xml",
+      "sha256_xml": "8dba2be70891a42f9ae31dc29b49026d41bd4c7ce87dc9ce96f29dcd41be5492",
+      "rules": 20,
+      "chunks": 21,
+      "bytes": 8250
+    },
+    {
+      "file": "0690-gcp_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0690-gcp_rules.xml",
+      "sha256_xml": "63e624e77d1b41c6332d7d967dbb08f5e58844703b060515bfc4ec7963083ece",
+      "rules": 79,
+      "chunks": 80,
+      "bytes": 42137
+    },
+    {
+      "file": "0695-f5_bigip_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0695-f5_bigip_rules.xml",
+      "sha256_xml": "7898400685e43ffcd80000735fcb5406567d9721ef1a0a0915a169df0bc64af5",
+      "rules": 43,
+      "chunks": 44,
+      "bytes": 18464
+    },
+    {
+      "file": "0700-paloalto_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0700-paloalto_rules.xml",
+      "sha256_xml": "783b4906cd7e7521f24db0bb228a1e21898d1ea25c4914148b47203721b9c76f",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 4808
+    },
+    {
+      "file": "0705-sophos_fw_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0705-sophos_fw_rules.xml",
+      "sha256_xml": "0379bce8e11c4a656aca36be5bdb56159cfb11358d03ecbc740dd94a6962846a",
+      "rules": 11,
+      "chunks": 12,
+      "bytes": 4464
+    },
+    {
+      "file": "0715-freepbx_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0715-freepbx_rules.xml",
+      "sha256_xml": "2491dd46b318a4c32c5bb4e03cfb23bb92ee871d7a7530f4b8df7837d98b38ff",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 2796
+    },
+    {
+      "file": "0750-github_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0750-github_rules.xml",
+      "sha256_xml": "469e693179af1f4625cf493340bc04d91586d95a810e4a611954a0978cf42411",
+      "rules": 321,
+      "chunks": 322,
+      "bytes": 139268
+    },
+    {
+      "file": "0755-office365_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0755-office365_rules.xml",
+      "sha256_xml": "9c84deeba912afc63490d15cca7b02fc49f8bdc18af38500255904ab6f2afccc",
+      "rules": 128,
+      "chunks": 129,
+      "bytes": 69214
+    },
+    {
+      "file": "0770-gitlab_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0770-gitlab_rules.xml",
+      "sha256_xml": "436647a8edcda4af4663e8407fba16a2e60e93b205ad6a81add296d32063c6e6",
+      "rules": 24,
+      "chunks": 25,
+      "bytes": 11357
+    },
+    {
+      "file": "0775-arbor_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0775-arbor_rules.xml",
+      "sha256_xml": "610b17295ffbe8a44ff969921d9936808609ae2ee09a4fd84f7f004c5127d5d4",
+      "rules": 2,
+      "chunks": 3,
+      "bytes": 1299
+    },
+    {
+      "file": "0780-fireeye_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0780-fireeye_rules.xml",
+      "sha256_xml": "53c4d64dbdb7a4a5cb92e9231bbaca3d7687a33200469baa869e6839e782df0a",
+      "rules": 5,
+      "chunks": 6,
+      "bytes": 2336
+    },
+    {
+      "file": "0785-huawei-usg_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0785-huawei-usg_rules.xml",
+      "sha256_xml": "2a60c74958e2ee116adf907b9b1c3e851de81b7e6650f975de342f17ad8f472a",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 3438
+    },
+    {
+      "file": "0800-sysmon_id_1.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0800-sysmon_id_1.xml",
+      "sha256_xml": "d478d50a55f9d12381ecdfd61d76c676c2fa289d4e7a4b7edd6830526386bf44",
+      "rules": 82,
+      "chunks": 83,
+      "bytes": 45969
+    },
+    {
+      "file": "0810-sysmon_id_3.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0810-sysmon_id_3.xml",
+      "sha256_xml": "4c9d45a9a8581b1089638009ca58c8bb7291484a94cc4c14d42d98b8d6878cce",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 6178
+    },
+    {
+      "file": "0820-sysmon_id_7.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0820-sysmon_id_7.xml",
+      "sha256_xml": "7a271113f44d19a8a9afee8931ab4d7dfcfef36afd0aa97a1e0f7ddff2bdd45e",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 5484
+    },
+    {
+      "file": "0830-sysmon_id_11.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0830-sysmon_id_11.xml",
+      "sha256_xml": "ee76389c429df9e70f01f4c05ed11b07292340665ce651d19d6e6eadb77ee77b",
+      "rules": 28,
+      "chunks": 29,
+      "bytes": 17558
+    },
+    {
+      "file": "0840-win_event_channel.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0840-win_event_channel.xml",
+      "sha256_xml": "8676f2e41aa148d0e1990a3e37487236f0b4208ba61ace50ca473670fe700add",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 6839
+    },
+    {
+      "file": "0850-audit_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0850-audit_rules.xml",
+      "sha256_xml": "0f02595bb7552b4e998b4fe9eb020acbb1f1cfc6d57300c4c59ab514ac426809",
+      "rules": 7,
+      "chunks": 8,
+      "bytes": 4087
+    },
+    {
+      "file": "0860-sysmon_id_13.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0860-sysmon_id_13.xml",
+      "sha256_xml": "6c44c2dd039f3669b36184661a54268aec6d900b75fb30c119d8d26f1a770748",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 6756
+    },
+    {
+      "file": "0870-sysmon_id_8.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0870-sysmon_id_8.xml",
+      "sha256_xml": "b14fea8db439879d67ba624607dd62d562923bdfa60df5ee241fe27c2f62b00a",
+      "rules": 4,
+      "chunks": 5,
+      "bytes": 3188
+    },
+    {
+      "file": "0900-firewall_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0900-firewall_rules.xml",
+      "sha256_xml": "80caf589217293a989d736f1734c5febb00c58c2d311645d4ea216561d843610",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2081
+    },
+    {
+      "file": "0905-cisco-ftd_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0905-cisco-ftd_rules.xml",
+      "sha256_xml": "ac8eec703bead05b40c1e726cf636036af0136559020320b7e09b7207f052855",
+      "rules": 29,
+      "chunks": 30,
+      "bytes": 12334
+    },
+    {
+      "file": "0910-ms-exchange-proxylogon_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0910-ms-exchange-proxylogon_rules.xml",
+      "sha256_xml": "312809b9c8119c7c6b27be738d0a79c9ce97377791c23a764f62cbd5086e5fe3",
+      "rules": 8,
+      "chunks": 9,
+      "bytes": 5362
+    },
+    {
+      "file": "0915-win-powershell_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0915-win-powershell_rules.xml",
+      "sha256_xml": "b358b3c4dd597fde075e7749401feff78728431f9e24c77a3c01399cac10739f",
+      "rules": 45,
+      "chunks": 46,
+      "bytes": 23915
+    },
+    {
+      "file": "0920-oracledb_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0920-oracledb_rules.xml",
+      "sha256_xml": "553fcfcac2d9320f5a276e8543cc2935867a53908592a4f0ed86c784bc47a753",
+      "rules": 2,
+      "chunks": 3,
+      "bytes": 1457
+    },
+    {
+      "file": "0925-eset-remote_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0925-eset-remote_rules.xml",
+      "sha256_xml": "03d068dabc9efa508ce90099f13feaa31d7b33c27e094b9c65db6d399258f13a",
+      "rules": 9,
+      "chunks": 10,
+      "bytes": 4241
+    },
+    {
+      "file": "0935-cloudflare-waf_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0935-cloudflare-waf_rules.xml",
+      "sha256_xml": "be3aa67aef65cb19d45540044ea2435ab26d7384c9cdfe16daf6eac129013955",
+      "rules": 17,
+      "chunks": 18,
+      "bytes": 7379
+    },
+    {
+      "file": "0945-sysmon_id_10.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0945-sysmon_id_10.xml",
+      "sha256_xml": "fe4d339ec26fb438cb5ff00e967bc4517160cc50005abcaa68ef11c709bcfd3a",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2777
+    },
+    {
+      "file": "0950-sysmon_id_20.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0950-sysmon_id_20.xml",
+      "sha256_xml": "3f2b9b29a6122f7217dfb9ed674e9e75628566509d99601924459e398f074153",
+      "rules": 2,
+      "chunks": 3,
+      "bytes": 1949
+    },
+    {
+      "file": "0955-WEF-baseline_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0955-WEF-baseline_rules.xml",
+      "sha256_xml": "b32c60e97dd06d30f8918c72ddf20fddd19c3e928b91a8082dc17193588b209a",
+      "rules": 19,
+      "chunks": 20,
+      "bytes": 10170
+    },
+    {
+      "file": "0960-macos_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0960-macos_rules.xml",
+      "sha256_xml": "3b0e766d8defba58bb7fbf4327bc6ce9fbbc0a5095141b8d7b590bfa8693c4af",
+      "rules": 10,
+      "chunks": 11,
+      "bytes": 6479
+    },
+    {
+      "file": "0990-amazon-security-lake_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0990-amazon-security-lake_rules.xml",
+      "sha256_xml": "73ed293957e8bea40ca7f3db73f6c7bdb72e97ea22348941dd4d36141f2ce4eb",
+      "rules": 27,
+      "chunks": 28,
+      "bytes": 16435
+    },
+    {
+      "file": "0995-microsoft-graph_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0995-microsoft-graph_rules.xml",
+      "sha256_xml": "65fd7baa459b4753fac1c8e6c53d8ef0282a01812f805a4e9e8f592954e2a87b",
+      "rules": 99,
+      "chunks": 100,
+      "bytes": 62927
+    },
+    {
+      "file": "0997-maltiverse_rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0997-maltiverse_rules.xml",
+      "sha256_xml": "0d4fbf34fa3fbb3de660a69c318fe3f1e359fa16b2d0e481228454fab94df06e",
+      "rules": 3,
+      "chunks": 4,
+      "bytes": 2830
+    },
+    {
+      "file": "0998-aws-security-hub-rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0998-aws-security-hub-rules.xml",
+      "sha256_xml": "f9703a1ece51e733037cf48ce53c576db8bb8c049c405853763399b6b8a5d3f4",
+      "rules": 61,
+      "chunks": 62,
+      "bytes": 32036
+    },
+    {
+      "file": "0999-malicious-ioc-rules.md",
+      "source": "https://github.com/wazuh/wazuh/blob/v4.14.11/ruleset/rules/0999-malicious-ioc-rules.xml",
+      "sha256_xml": "fd981d5983448390ecdfbc085c4473805ce6b4ad11ab42ae88bb8174b7400ff1",
+      "rules": 20,
+      "chunks": 21,
+      "bytes": 11499
+    }
+  ]
+}

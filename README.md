@@ -34,7 +34,7 @@ NetShield Dashboard es una plataforma de monitoreo y gestión de seguridad de re
 - **🖧 Administración DHCP** — Gestión completa de DHCP MikroTik: servidores, leases, pools, redes, alertas rogue, opciones custom, correlación GLPI y discovery de dispositivos
 - **📊 Vistas Personalizadas** — Sistema de dashboards configurables por el usuario con catálogo de widgets especializados organizados en 4 categorías
 - **🚫 Lista de bloqueo** — Flujo con revisión humana: bloqueos se acumulan en `/blocklist.txt` (exportado a la LAN sin auth) y se aplican al router sólo con push manual
-- **🔎 Reputación IP** — Consulta de IPs contra AbuseIPDB y VirusTotal; reporte de IPs maliciosas con categorías oficiales
+- **🔎 Reputación** — Panel de IP, Web y Mail con señales de amenazas, exposición, DNS, huella pública y diagnósticos manuales
 - **🎫 Portal público de tickets** — `/soporte`: creación de tickets GLPI sin autenticación, con rate limiting, honeypot y seguimiento por ID + email
 - **🔑 Autenticación JWT** — Login seguro con tokens JWT, bcrypt para contraseñas, gestión de usuarios del dashboard desde el panel de control, registro de auditoría de acciones en `action_logs`
 
@@ -54,7 +54,7 @@ NetShield Dashboard es una plataforma de monitoreo y gestión de seguridad de re
 | **Reportes** | `/reports` | Fuentes y prompt revisables, informe MITRE, editor TipTap, PDF, historial y preparación programada |
 | **Inventario (GLPI)** | `/inventory` | Activos (kanban + eliminar), tickets, usuarios GLPI (CRUD), asignaciones equipo↔usuario, cuarentena |
 | **Lista de bloqueo** | `/blocklist` | IPs pendientes de aplicar: revisar, editar, push manual al router, exportar para LAN |
-| **Reputación IP** | `/reputation` | Consulta AbuseIPDB + VirusTotal; reportar IPs maliciosas con categorías oficiales |
+| **Reputación** | `/reputation` | Pestañas IP, Web y Mail; consultas por fuente, diagnósticos y reporte de IP |
 | **Wazuh — Dashboard** | `/wazuh` | Resumen SIEM: stat cards, timeline de alertas, top agentes, actividad reciente |
 | **Wazuh — Alertas** | `/wazuh/alerts` | Alertas con filtros avanzados, paginación, detalle expandible, MITRE mapping |
 | **Wazuh — Agentes** | `/wazuh/agents` | Lista de agentes con filtros; clic → detalle del agente |
@@ -456,11 +456,6 @@ netShield2/
 │                                        # DefenseLayers, GeoblockPredictor, ViewReportGenerator,
 │                                        # MitreMatrix, QuarantineTracker, TelegramActivity, VlanHealth
 │
-├── docs/                        # Documentación técnica
-│   ├── architecture-*.md        # Diagramas de arquitectura
-│   ├── routes-index-*.md        # Índice de rutas API
-│   └── function/                # Documentación por módulo
-│
 └── postman/                     # Colección Postman (120+ requests)
 ```
 
@@ -598,10 +593,18 @@ PUT  /api/blocklist/settings            — Actualizar configuración
 GET  /blocklist.txt                     — Export LAN sin auth (texto, para pull del router)
 GET  /blocklist.json                    — Export LAN sin auth (JSON)
 
-# Reputación IP
+# Reputación IP / Web / Mail
 GET  /api/reputation/capabilities       — Fuentes configuradas y disponibilidad de reporte
 GET  /api/reputation/categories         — Categorías AbuseIPDB para formulario de reporte
 GET  /api/reputation/{ip}               — Lookup en AbuseIPDB + VirusTotal
+GET  /api/reputation/ip/{ip}/context    — Exposición, red y señales adicionales
+POST /api/reputation/web/check          — Fuentes pasivas para URL o dominio
+POST /api/reputation/mail/check         — Correo o dominio y DNS de mail
+POST /api/reputation/web/scan           — Iniciar escaneo manual en urlscan.io
+GET  /api/reputation/web/scan/{id}      — Resultado de urlscan.io
+POST /api/reputation/web/observatory    — Escaneo manual de cabeceras MDN
+POST /api/reputation/measurements       — Iniciar medición Globalping
+GET  /api/reputation/measurements/{id}  — Resultado Globalping
 POST /api/reputation/{ip}/report        — Reportar IP como maliciosa en AbuseIPDB
 
 # Portal público de tickets
@@ -739,12 +742,7 @@ postman/NetShield.postman_collection.json
 
 ## 📚 Documentación adicional
 
-| Documento | Descripción |
-|-----------|-------------|
-| [`CONTEXT.md`](CONTEXT.md) | Contexto técnico completo: stack, infraestructura de lab, convenciones de código, estado detallado |
-| [`docs/FIBOT_GUIA_COMPLETA.md`](docs/FIBOT_GUIA_COMPLETA.md) | Fibot completo: arquitectura, fuentes, RAG, MikroTik, Wazuh, casos de uso, diagramas y estado de validación |
-| [`PLAN_FIBOT_EVOLUCION.md`](PLAN_FIBOT_EVOLUCION.md) | Capacidades de imágenes, memoria, cuotas y seguimiento automático de IP; criterios de validación del laboratorio |
-| [`CANDIDATAS_BLOQUEO.md`](CANDIDATAS_BLOQUEO.md) | Ingesta automática y clasificación de IP observadas en alertas Wazuh |
+Las notas técnicas y el corpus RAG en Markdown son archivos locales y no se incluyen en Git.
 | [`docs/`](docs/) | Diagramas de arquitectura, índice de rutas, documentación por módulo |
 | [`backend/.env.example`](backend/.env.example) | Variables de entorno del backend con descripción |
 

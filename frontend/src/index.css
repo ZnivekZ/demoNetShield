@@ -4847,6 +4847,9 @@ select.input {
 }
 .rep-card__head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .6rem; }
 .rep-card__head h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .82rem; font-weight: 600; color: var(--text-primary); }
+.rep-card__head h3 { margin: 0; font-size: .82rem; font-weight: 600; color: var(--text-primary); }
+.rep-signal { margin: 0 0 .5rem; font-size: .73rem; color: var(--text-secondary); }
+.rep-signal--alert { color: #fca5a5; }
 .rep-link { display: inline-flex; align-items: center; gap: .25rem; font-size: .68rem; color: var(--accent-primary, #818cf8); text-decoration: none; }
 .rep-link:hover { text-decoration: underline; }
 

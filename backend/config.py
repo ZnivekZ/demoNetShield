@@ -172,6 +172,16 @@ class Settings(BaseSettings):
     # muestra el estado "no configurado" en vez de fallar.
     abuseipdb_api_key: str = ""
     virustotal_api_key: str = ""
+    ipqualityscore_api_key: str = ""
+    otx_api_key: str = ""
+    threatfox_auth_key: str = ""
+    safebrowsing_api_key: str = ""
+    phishtank_app_key: str = ""
+    urlhaus_auth_key: str = ""
+    urlscan_api_key: str = ""
+    disify_api_key: str = ""
+    gravatar_api_key: str = ""
+    globalping_api_token: str = ""
 
     # ── GeoIP (MaxMind GeoLite2) ──────────────────────────────────────────
     # Bases de datos locales .mmdb para geolocalización sin API externa.

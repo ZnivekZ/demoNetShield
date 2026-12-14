@@ -32,12 +32,30 @@ SOURCES = {
     "vulnerabilities": "user-manual/capabilities/vulnerability-detection/index.html",
 }
 
+EXTRA_SOURCES = {
+    "rules_syntax": "user-manual/ruleset/ruleset-xml-syntax/rules.html",
+    "decoders_syntax": "user-manual/ruleset/ruleset-xml-syntax/decoders.html",
+    "rules_testing": "user-manual/ruleset/testing.html",
+    "localfile_reference": "user-manual/reference/ossec-conf/localfile.html",
+    "default_rules": "user-manual/ruleset/rules/default.html",
+    "ruleset_overview": "user-manual/ruleset/index.html",
+    "rules_classification": "user-manual/ruleset/rules/rules-classification.html",
+    "regex_syntax": "user-manual/ruleset/ruleset-xml-syntax/regex.html",
+    "pcre2_syntax": "user-manual/ruleset/ruleset-xml-syntax/pcre2.html",
+    "json_decoder": "user-manual/ruleset/decoders/json-decoder.html",
+    "fim_overview": "user-manual/capabilities/file-integrity/index.html",
+    "sca_overview": "user-manual/capabilities/sec-config-assessment/index.html",
+    "active_response_overview": "user-manual/capabilities/active-response/index.html",
+}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--documentation-version", default="current", help="Versión del sitio oficial, no del lab")
     parser.add_argument("--from-cache", action="store_true", help="Reconvertir los HTML originales sin descargarlos")
+    parser.add_argument("--only", nargs="+", choices=sorted(SOURCES | EXTRA_SOURCES),
+                        help="Preparar solo estas fuentes; por defecto se usan las nueve fuentes iniciales")
     args = parser.parse_args()
     if not re.fullmatch(r"current|\d+\.\d+(?:\.\d+)?", args.documentation_version):
         parser.error("Versión de documentación inválida")
@@ -45,7 +63,8 @@ def main():
     (output / "originals").mkdir(parents=True, exist_ok=True)
     manifest = []
     with httpx.Client(timeout=40, follow_redirects=True) as client:
-        for slug, path in SOURCES.items():
+        selected = {name: (SOURCES | EXTRA_SOURCES)[name] for name in args.only} if args.only else SOURCES
+        for slug, path in selected.items():
             url = f"https://documentation.wazuh.com/{args.documentation_version}/{path}"
             original = output / "originals" / f"{slug}.html"
             if args.from_cache:

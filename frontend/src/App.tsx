@@ -28,7 +28,7 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import LoginPage from './components/auth/LoginPage';
 import PublicTicketPage from './components/public/PublicTicketPage';
 import { BlocklistView } from './components/blocklist/BlocklistView';
-import { IpReputationView } from './components/reputation/IpReputationView';
+import ReputationWorkbench from './components/reputation/ReputationWorkbench';
 import Layout from './components/Layout';
 // Existing pages
 import FirewallPage from './components/firewall/FirewallPage';
@@ -112,7 +112,7 @@ export default function App() {
               {/* Inventory — GLPI */}
               <Route path="/inventory" element={<InventoryPage />} />
               <Route path="/blocklist" element={<BlocklistView />} />
-              <Route path="/reputation" element={<IpReputationView />} />
+              <Route path="/reputation" element={<ReputationWorkbench />} />
 
               {/* Legacy redirect — VLANs page merged into /network */}
               <Route path="/vlans" element={<Navigate to="/network" replace />} />

@@ -72,7 +72,7 @@ const navGroups = [
       { to: '/recolector', icon: ScrollText, label: 'Recolector', end: true },
       { to: '/firewall', icon: Flame, label: 'Firewall', end: false },
       { to: '/blocklist', icon: Ban, label: 'Lista de bloqueo', end: false },
-      { to: '/reputation', icon: ShieldQuestion, label: 'Reputación IP', end: false },
+      { to: '/reputation', icon: ShieldQuestion, label: 'Reputación', end: false },
     ],
   },
   {

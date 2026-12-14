@@ -1,0 +1,72 @@
+[
+  {
+    "file": "rules_classification.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/rules/rules-classification.html",
+    "retrieved_at": "2026-12-14T15:02:28.781088+00:00",
+    "prepared_at": "2026-12-14T15:02:29.005944+00:00",
+    "sha256_original": "6d9a10230454668833f321c40fc844ca5fc5470be5d44243fa28b15a59343d7d",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 2
+  },
+  {
+    "file": "regex_syntax.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/regex.html",
+    "retrieved_at": "2026-12-14T15:02:30.366002+00:00",
+    "prepared_at": "2026-12-14T15:02:30.480328+00:00",
+    "sha256_original": "592f7e7437ce833dd4638ed0910abda27c80ca600e9c2f6d0aa9af41ac6d0021",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 5
+  },
+  {
+    "file": "pcre2_syntax.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/pcre2.html",
+    "retrieved_at": "2026-12-14T15:02:31.457410+00:00",
+    "prepared_at": "2026-12-14T15:02:31.557321+00:00",
+    "sha256_original": "e28691c328ac4a8936ea93564ceef69e01261c484d53d195bb7d8cb7ed8aac72",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 12
+  },
+  {
+    "file": "json_decoder.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/decoders/json-decoder.html",
+    "retrieved_at": "2026-12-14T15:02:32.539787+00:00",
+    "prepared_at": "2026-12-14T15:02:32.637178+00:00",
+    "sha256_original": "720fd97d05e8647e3c20c8ac3626fc8dfbb295fcf8d594b17f96309e8738402f",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 5
+  },
+  {
+    "file": "fim_overview.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/capabilities/file-integrity/index.html",
+    "retrieved_at": "2026-12-14T15:02:32.687773+00:00",
+    "prepared_at": "2026-12-14T15:02:32.755231+00:00",
+    "sha256_original": "e36d159e2d53ace5a19cbe1d64405864aeabed71c658e1b107c3a1909b31a8a2",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 4
+  },
+  {
+    "file": "sca_overview.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/capabilities/sec-config-assessment/index.html",
+    "retrieved_at": "2026-12-14T15:02:33.764232+00:00",
+    "prepared_at": "2026-12-14T15:02:33.877332+00:00",
+    "sha256_original": "c157cd7f7426abee9ad7eaa6229673cea96fb40a21678f926c0ecec1f41a4d9e",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "active_response_overview.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/capabilities/active-response/index.html",
+    "retrieved_at": "2026-12-14T15:02:33.931202+00:00",
+    "prepared_at": "2026-12-14T15:02:33.998424+00:00",
+    "sha256_original": "3713fe4f186be584ab08cd88310552170fdb13e3113071d7e4b3acec97896d3d",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 2
+  }
+]

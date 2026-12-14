@@ -72,7 +72,7 @@ function SourceCard({
   );
 }
 
-function IpReputationContent({ initialIp }: { initialIp: string }) {
+function IpReputationContent({ initialIp, onLookup }: { initialIp: string; onLookup: (ip: string) => void }) {
   const [ip, setIp] = useState(initialIp);
   const [query, setQuery] = useState(initialIp);
   const [added, setAdded] = useState('');
@@ -133,13 +133,14 @@ function IpReputationContent({ initialIp }: { initialIp: string }) {
     setReportIp(value);
     setReportMsg(null);
     setQuery(value);
+    onLookup(value);
   };
 
   return (
     <div className="rep-page">
       <header className="rep-head">
         <div>
-          <h1 className="rep-title"><ShieldQuestion size={20} /> Reputación IP</h1>
+          <h2 className="rep-title"><ShieldQuestion size={20} /> Consulta IP</h2>
           <p className="rep-sub">
             Consultá una IP en AbuseIPDB y VirusTotal antes de bloquearla. Es sólo lectura:
             no se envía nada al MikroTik desde acá.
@@ -360,9 +361,14 @@ function IpReputationContent({ initialIp }: { initialIp: string }) {
 }
 
 export function IpReputationView() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialIp = searchParams.get('ip')?.trim() ?? '';
-  return <IpReputationContent key={initialIp} initialIp={initialIp} />;
+  return <IpReputationContent key={initialIp} initialIp={initialIp} onLookup={ip => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'ip');
+    next.set('ip', ip);
+    setSearchParams(next);
+  }} />;
 }
 
 export default IpReputationView;

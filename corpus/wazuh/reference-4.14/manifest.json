@@ -1,0 +1,62 @@
+[
+  {
+    "file": "rules_syntax.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/rules.html",
+    "retrieved_at": "2026-12-14T15:01:32.317625+00:00",
+    "prepared_at": "2026-12-14T15:01:33.120904+00:00",
+    "sha256_original": "fe239f1745e3f4f1549cddfaa0f6eff8b4493edf6d403246e045d160e895b88a",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 90
+  },
+  {
+    "file": "decoders_syntax.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/decoders.html",
+    "retrieved_at": "2026-12-14T15:01:33.187218+00:00",
+    "prepared_at": "2026-12-14T15:01:33.368792+00:00",
+    "sha256_original": "407b2ab735bb80495385531611770e45bec7d2e87f8690beeb315186784333f9",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 21
+  },
+  {
+    "file": "rules_testing.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/testing.html",
+    "retrieved_at": "2026-12-14T15:01:34.164884+00:00",
+    "prepared_at": "2026-12-14T15:01:34.338772+00:00",
+    "sha256_original": "cfa4d956a75763bede28b6bc831088f0642a054a3011f1c414eda2e2c5ecf39d",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 12
+  },
+  {
+    "file": "localfile_reference.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/reference/ossec-conf/localfile.html",
+    "retrieved_at": "2026-12-14T15:01:34.362147+00:00",
+    "prepared_at": "2026-12-14T15:01:34.671851+00:00",
+    "sha256_original": "3ead3569bf1c902c9d183d979f550fa86ec17005f758a80614db5305f086c4e3",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 25
+  },
+  {
+    "file": "default_rules.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/rules/default.html",
+    "retrieved_at": "2026-12-14T15:01:35.657308+00:00",
+    "prepared_at": "2026-12-14T15:01:35.722064+00:00",
+    "sha256_original": "c56ed6b115fcf8bd23d27007ea08207f788f40cb95983a5ed6f3dda08001b3a5",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 1
+  },
+  {
+    "file": "ruleset_overview.md",
+    "url": "https://documentation.wazuh.com/4.14/user-manual/ruleset/index.html",
+    "retrieved_at": "2026-12-14T15:01:36.866193+00:00",
+    "prepared_at": "2026-12-14T15:01:36.942781+00:00",
+    "sha256_original": "d7b547ee77dde73deb0386ce23283c7ab44350b6e5df79078515d6fdaac03f33",
+    "review_required": true,
+    "format_valid": true,
+    "chunks": 4
+  }
+]

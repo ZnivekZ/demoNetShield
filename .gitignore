@@ -104,10 +104,11 @@ backend/data/geoip/*.mmdb
 
 # Docs
 docs/*
-!docs/MIKROTIK_WAZUH_EXPORT.md
-!docs/MIKROTIK_WAZUH_RULES.md
-!docs/MIKROTIK_LAB_VALIDATION.md
-!docs/FIBOT_GUIA_COMPLETA.md
+
+# Markdown local (el prompt de Fibot es necesario en runtime)
+*.md
+!/README.md
+!/backend/prompts/fibot_normalize.md
 
 # Daily Digest — runtime artifacts (DO NOT COMMIT)
 backend/data/cisa_kev.json

@@ -12,7 +12,24 @@ const source = {citation_id: 'D1234', title: metadata.titulo, section: 'Configur
   version: null, origin: 'Fixture visual local', excerpt: 'Este es un extracto de prueba, conservado junto a la respuesta.', url: null};
 const turn = {id: 1, request_id: 'demo', created: new Date().toISOString(), prompt: '¿Cómo configuro la recolección de logs?',
   agents: [], status: 'done', rating: null as 'up' | 'down' | null, rating_reason: null as string | null, rating_comment: '',
-  answer: 'Consulté la documentación de ejemplo [D1234]. La versión instalada todavía no está verificada.\n\nComando de lectura sugerido en el equipo elegido:\n```bash\nprintf "demostración\\n"\n```',
+  answer: `## Resumen
+Consulté la documentación de ejemplo [D1234]. **La versión instalada todavía no está verificada.**
+
+### Puntos principales
+- La fuente está disponible para revisión.
+- La configuración debe comprobarse en el equipo elegido.
+
+| Fuente | Estado |
+| --- | --- |
+| Documento de ejemplo | Consultado |
+
+> Esta vista usa datos de demostración.
+
+Comando de lectura sugerido en el equipo elegido:
+
+\`\`\`bash
+printf "demostración\\n"
+\`\`\``,
   results: [{source: 'documentation', rows: [source], retrieval: 'hybrid', notice: null}]};
 let published = false;
 api.defaults.adapter = async config => {
@@ -21,7 +38,7 @@ api.defaults.adapter = async config => {
   const body = config.data ? JSON.parse(config.data) : {};
   let data: unknown = [];
   if (path === '/fibot/quota') data = {configured: true, groq_configured: false, turn_budget: 18000, models: [],
-    cloudflare: {configured: true, remaining_estimated: 9000, limit: 9000}, rag: {available: true, documents: 1}};
+    rag: {available: true, documents: 1}};
   else if (path === '/wazuh/agents') data = {data: []};
   else if (path === '/fibot/chats') data = [{id: 1, title: 'Consulta documental de ejemplo'}];
   else if (path === '/fibot/chats/1') data = [turn];

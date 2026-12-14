@@ -21,6 +21,12 @@ ANCHOR = datetime(2026, 12, 10, tzinfo=timezone.utc)
 
 
 class MikroTikReadValidationTests(unittest.TestCase):
+    def test_latest_router_log_is_distinct_from_historical_search(self):
+        self.assertTrue(fibot.asks_for_latest_router_log(
+            "de que trata el ultimo log recibido por el microtik?-explicalo simple"))
+        self.assertFalse(fibot.asks_for_latest_router_log("¿Cuál fue el último log guardado por el recolector?"))
+        self.assertFalse(fibot.asks_for_latest_router_log("¿Cuál fue el último log de MikroTik ayer?"))
+
     def test_only_named_resources_and_matching_filters(self):
         for args in (
             {"resource": "/system/user"},
@@ -67,6 +73,45 @@ class MikroTikReadValidationTests(unittest.TestCase):
 
 
 class MikroTikReadExecutionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_latest_log_reads_router_once_and_sends_only_one_row_to_model(self):
+        data = {"source": "MikroTik", "resource": "logs", "fetched_at": ANCHOR.isoformat(),
+                "rows": [{"time": "09:00:00", "topics": "info", "message": "old"},
+                         {"time": "09:01:00", "topics": "system,error", "message": "router rebooted"}],
+                "total_documents": 2, "truncated": False}
+        settings = SimpleNamespace(fibot_model="openai/gpt-oss-20b", fibot_auto_model=False,
+                                   fibot_turn_tokens=18000, fibot_model_attempts=8,
+                                   groq_api_key="fake", fibot_browser_search=False)
+        model = AsyncMock(return_value=(
+            {"role": "assistant", "content": "El router se reinició."},
+            {"tokens": 100, "finish_reason": "stop"}))
+        step, save = AsyncMock(), AsyncMock()
+        with patch.object(fibot, "get_settings", return_value=settings), \
+             patch.object(fibot.fibot_cloudflare, "configured", return_value=False), \
+             patch.object(fibot, "read_mikrotik", new_callable=AsyncMock, return_value=data) as reader, \
+             patch.object(fibot, "ask_groq", model):
+            status, answer = await fibot.investigate(
+                "de que trata el ultimo log recibido por el microtik?-explicalo simple",
+                [], ANCHOR, [], step, save)
+        self.assertEqual((status, answer), ("done", "El router se reinició."))
+        self.assertEqual(reader.await_args.args[0], MikroTikRead(resource="logs", limit=1))
+        save.assert_awaited_once()
+        payload = model.await_args.args[0]
+        self.assertNotIn("tools", payload)
+        self.assertLess(len(fibot.encode(payload)), 1800)
+        self.assertIn("router rebooted", payload["messages"][1]["content"])
+        self.assertNotIn("old", payload["messages"][1]["content"])
+
+    async def test_empty_live_buffer_does_not_claim_no_router_activity(self):
+        data = {"source": "MikroTik", "resource": "logs", "fetched_at": ANCHOR.isoformat(),
+                "rows": [], "total_documents": 0, "truncated": False}
+        with patch.object(fibot, "read_mikrotik", new_callable=AsyncMock, return_value=data), \
+             patch.object(fibot, "ask_groq", new_callable=AsyncMock) as model:
+            status, answer = await fibot.investigate("¿Cuál es el último log del router?", [], ANCHOR,
+                                                     [], AsyncMock(), AsyncMock())
+        self.assertEqual(status, "done")
+        self.assertIn("no permite afirmar que no haya habido eventos", answer)
+        model.assert_not_awaited()
+
     async def test_exact_filters_reach_routeros_print_queries(self):
         cases = (
             ("get_arp_table", {"ip": "192.0.2.1", "mac": "AA:BB:CC:DD:EE:FF"},

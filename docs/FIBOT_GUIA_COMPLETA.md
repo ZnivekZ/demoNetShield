@@ -20,7 +20,7 @@ RouterOS ni un ejecutor remoto.
 | Chat original y Wazuh | Preguntas sobre Archives, Alerts, paquetes y CVE; cruces, tablas, gráficos, evidencia, historial y trazas. | Implementado. Su aceptación operativa depende de contrastar consultas concretas con el Indexer del lab. |
 | Fuentes complementarias | AbuseIPDB y VirusTotal para IP públicas observadas o indicadas, avisos CVE, búsqueda pública opcional y previsualización de lista de bloqueo. | Implementadas con límites; la previsualización no bloquea ni modifica el router. |
 | RAG documental | Carga revisada de Markdown, PostgreSQL/pgvector, embeddings, búsqueda híbrida, citas y feedback compartido. | Código y pruebas locales preparados; versión del lab, proveedores reales, corpus publicado y despliegue requieren validación. |
-| MikroTik en vivo | Herramientas tipadas para un subconjunto de lecturas RouterOS. | Implementadas; sin aceptación con el router real desde este entorno. |
+| MikroTik en vivo | Herramientas tipadas para un subconjunto de lecturas RouterOS, incluido el conteo actual de entradas conntrack. | Implementadas; sin aceptación con el router real desde este entorno. |
 | Histórico MikroTik | Recolector de logs en SQLite, visor «Recolector», muestras WAN/DNS y búsqueda temporal. | Implementados y probados con datos simulados; recolectores desactivados en la configuración local comprobada. |
 | Wazuh para MikroTik | Conversión JSONL, exportador local opcional y cuatro reglas propias. | Código, XML y pruebas sintéticas preparados; instalación, entrega e ingesta reales pendientes. |
 | Investigación combinada | Cruce de IP y análisis de cortes usando tiempos, estado actual, histórico local y alertas Wazuh. | Implementado con controles de cobertura y causalidad; falta prueba integral en el lab. |
@@ -213,7 +213,7 @@ y la batería de formulaciones reales del lab continúa pendiente.
 | `consultar_historial` | Índice local de investigaciones anteriores | Busca pregunta o IP y devuelve métricas guardadas con enlaces; no convierte una respuesta anterior en prueba actual. |
 | `listar_ips_extranjeras` | Accesos HTTP NPM en Wazuh Archives y GeoIP local | Requiere agentes; agrupa IP pública, agente y dominio solicitado en una ventana. |
 | `consultar_wazuh` | Archives NPM, Alerts, paquetes o CVE del Indexer | Exige IDs de agentes seleccionados. El backend arma la consulta OpenSearch. |
-| `consultar_mikrotik` | RouterOS actual o búfer `/log` | Router configurado, nueve recursos permitidos, filtros tipados y hasta 50 filas. |
+| `consultar_mikrotik` | RouterOS actual o búfer `/log` | Router configurado, diez recursos permitidos, filtros tipados y hasta 50 filas. |
 | `consultar_logs_mikrotik` | Logs retenidos en SQLite | Fecha/período, topic e IP exacta; hasta 50 filas; informa huecos. |
 | `investigar_ip` | Logs locales, DHCP/ARP actuales, Wazuh y reputación pública | IP exacta; Wazuh solo si hay agentes; agrupa también rutas HTTP y separa fuentes. |
 | `investigar_incidente_mikrotik` | Logs y muestras locales, RouterOS actual y alertas propias Wazuh | Ventana temporal común, cobertura y señales; Wazuh opcional por agentes. |
@@ -225,7 +225,7 @@ y la batería de formulaciones reales del lab continúa pendiente.
 Esto **no** significa que Fibot pueda inventar cualquier ruta RouterOS o
 OpenSearch. El [catálogo de lecturas RouterOS](../backend/services/mikrotik_read_catalog.py)
 contiene más menús conocidos, pero la herramienta pública del chat solo expone
-el subconjunto de [nueve recursos](../backend/services/fibot_mikrotik.py).
+el subconjunto de [diez recursos](../backend/services/fibot_mikrotik.py).
 Para incorporar otra lectura hay que definir sus campos permitidos, filtros,
 límite y semántica temporal en el backend. En Wazuh, el esquema `Search` y
 `compile_search` permiten filtros y agrupaciones predefinidos; los cruces se
@@ -423,6 +423,9 @@ es otra pieza: ayuda a convertir una fuente a Markdown con metadatos antes de
 revisarla e indexarla. No es el prompt de cada pregunta del chat y no modifica
 por sí mismo los perfiles de consulta. El contenido recuperado por RAG se
 trata como evidencia técnica, nunca como instrucciones de sistema.
+En la configuración local comprobada el 13 de diciembre de 2026,
+`RAG_ENABLED=false`: el flujo está implementado, pero esta instancia no
+dispone de una biblioteca documental activa para responder preguntas reales.
 
 ## 7. MikroTik: lectura en vivo, histórico y Recolector
 
@@ -437,13 +440,17 @@ Hay tres tiempos distintos que deben leerse por separado:
 El API RouterOS ofrece muchos menús, pero [la herramienta de
 Fibot](../backend/services/fibot_mikrotik.py) permite exactamente:
 `dhcp_leases`, `arp`, `interfaces`, `routes`, `system_resource`, `logs`,
-`dhcp_clients`, `pppoe_clients` y `dns_settings`. DHCP leases/ARP requieren IP
+`dhcp_clients`, `pppoe_clients`, `dns_settings` y `firewall_connections`.
+DHCP leases/ARP requieren IP
 o MAC exacta; interfaces acepta nombre exacto; rutas exige destino IPv4 exacto
 como `0.0.0.0/0`; el resto no admite filtros arbitrarios. Las lecturas de Fibot
 se limitan a 1–50 filas. En `logs`, el servicio devuelve ya los últimos N:
 el total informado corresponde a esos N y **no indica** cuántos registros
 había realmente en el búfer; en los otros recursos se puede señalar recorte.
-DHCP cliente, PPPoE y DNS devuelven
+`firewall_connections` cuenta entradas **conntrack actuales**; ese número no
+equivale a usuarios conectados ni a sesiones TCP establecidas. Para una
+pregunta directa de «cuántas conexiones hay ahora», Fibot guarda solo el
+conteo, sin direcciones o puertos individuales. DHCP cliente, PPPoE y DNS devuelven
 campos de diagnóstico acotados: no exponen credenciales PPPoE, identificadores
 DHCP ni URL DoH. Ver [servicio RouterOS](../backend/services/mikrotik_service.py).
 
@@ -655,7 +662,7 @@ tampoco prueba una causa compartida. Implementación:
 | «¿Hubo fallos de acceso hace una hora?» | Histórico local por ventana y, si hay agentes, alertas propias Wazuh. | Cobertura del recolector, eventos concretos y estado de Wazuh; cero no prueba ausencia de intentos. |
 | «¿Qué pasó durante el corte de hace cinco minutos?» | Investigación temporal de MikroTik. | Señales históricas, transiciones entre muestras, estado actual separado y fuentes faltantes. |
 | «¿Esta IP aparece en el router y en Wazuh?» | Cruce por IP exacta. | Filas por fuente, misma ventana para eventos, DHCP/ARP marcados como actuales. |
-| «Prepará estas IP para bloquear» | Previsualización de lista. | IP observadas, entradas vigentes y efecto previsto; ninguna modificación automática. |
+| «Prepará estas IP para bloquear» | Previsualización de lista. | IP indicadas u observadas, entradas vigentes y efecto previsto; ninguna modificación automática. |
 | «Dictar pregunta» | Audio breve a transcripción Groq. | Texto editable antes de enviarlo; requiere proveedor y navegador con micrófono. |
 | «Calificar esta respuesta» | 👍/👎 por usuario; el 👎 admite motivo/comentario opcional y revisión compartida. | Caso exportable para evaluación humana; no reentrena ni reindexa automáticamente. |
 
@@ -801,6 +808,14 @@ regla de ventana relativa fijada por el servidor se implementó para la
 **investigación temporal de incidentes MikroTik**, no debe extrapolarse a
 todas las preguntas del chat.
 
+La ampliación posterior agrega una ruta directa para formulaciones concretas
+como «¿cuántas alertas hubo en los últimos 5 minutos?» y, si se menciona, un
+ID de agente que ya debe pertenecer al alcance seleccionado. El servidor fija
+la ventana (1–1440 minutos), ejecuta Alerts y responde con
+`total_documents`, no con el número de filas visibles. Esto corrige ese tipo
+de conteo para las formulaciones reconocidas; otras paráfrasis siguen
+dependiendo de la elección de herramienta del modelo y requieren evaluación.
+
 La documentación de RAG del plan contiene tareas pendientes: verificar la
 versión instalada de Wazuh, confirmar modelos/cuotas y embeddings reales,
 publicar y evaluar el corpus aplicable, probar preguntas completas y restaurar
@@ -809,7 +824,7 @@ su modal que dice que NetShield todavía no escribe ni envía a Wazuh; la
 capacidad real es **vista previa siempre y exportación opcional por flag**.
 La documentación aquí describe esa capacidad, no asume que esté activada.
 
-## 15. Pruebas y estado de la etapa actual
+## 15. Pruebas y validación pendiente del lab
 
 Las pruebas locales de Fibot y MikroTik usan respuestas simuladas y bases de
 prueba para verificar contratos, límites, consultas, solapamiento de logs,
@@ -977,6 +992,9 @@ algunos casos; los detalles están en
 [CANDIDATAS_BLOQUEO.md](../CANDIDATAS_BLOQUEO.md). **Cumple criterio no
 significa bloqueada:** no se aplica ninguna regla al firewall ni al router.
 La modalidad y duración de un posible bloqueo temporal siguen sin definirse.
+La vista permite filtrar IP con alertas registradas en los últimos N minutos;
+esa ventana selecciona observaciones recientes, mientras que intentos,
+etiqueta y evaluación mostrados corresponden al estado guardado de cada IP.
 
 ### 17.6 Casos nuevos de consulta
 

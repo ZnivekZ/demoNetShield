@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, CalendarDays, RefreshCw, Save, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bot, CalendarDays, RefreshCw, Save, ShieldCheck, ShieldQuestion, SlidersHorizontal } from 'lucide-react';
 import { candidateApi } from '../../services/candidateApi';
 import type { CandidateRow, CandidateRule, CandidateRuleInput } from '../../services/candidateApi';
 
@@ -31,6 +32,7 @@ const statusStyle = (status: string) => status === 'cumple_criterio'
 const simpleReason = (row: CandidateRow) => row.status === 'cumple_criterio'
   ? 'Alcanzó el criterio de recomendación. No se aplicó un bloqueo.'
   : row.status_reason || 'Se registró la alerta; todavía no hay una decisión.';
+const reputationPath = (ip: string) => `/reputation?${new URLSearchParams({ ip })}`;
 
 export default function BlockCandidatesPage() {
   const qc = useQueryClient();
@@ -199,16 +201,16 @@ export default function BlockCandidatesPage() {
         {viewMode === 'detailed' && <>{Array.isArray(config.data?.last_run?.warnings) && (config.data.last_run.warnings as string[]).map(warning => <p key={warning} className="text-sm text-amber-300">{warning}</p>)}
         {recentMinutes === null && <div className="flex flex-wrap gap-2 text-xs">{days.data?.slice(0, 30).map(item => <button key={item.day} onClick={() => {setDay(item.day);setPage(1);}} className={`px-3 py-1.5 rounded-full border ${day === item.day ? 'border-brand-400 text-brand-300' : 'border-surface-700 text-surface-400'}`}>{item.day} · {item.count}</button>)}</div>}</>}
         {viewMode === 'simple' && <div className="space-y-2" aria-label="IP observadas">
-          {daily.data?.map(row => <button key={row.id} type="button" onClick={() => { setIp(row.ip); setEvaluationId(null); setViewMode('detailed'); }} className="w-full text-left rounded-xl border border-surface-800 bg-surface-900 p-4 hover:border-brand-500 focus-visible:outline focus-visible:outline-brand-400">
-            <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono font-semibold text-brand-300">{row.ip}</span><span className={`rounded px-2 py-1 text-xs ${statusStyle(row.status)}`}>{statusLabels[row.status] || row.status}</span></div>
+          {daily.data?.map(row => <div key={row.id} className="rounded-xl border border-surface-800 bg-surface-900 p-4 hover:border-brand-500">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap items-center gap-3"><span className="font-mono font-semibold text-brand-300">{row.ip}</span><Link to={reputationPath(row.ip)} className="inline-flex items-center gap-1 rounded border border-brand-500 px-2 py-1 text-xs text-brand-300 hover:bg-brand-600 hover:text-white"><ShieldQuestion size={13} />Consulta reputación</Link></div><span className={`rounded px-2 py-1 text-xs ${statusStyle(row.status)}`}>{statusLabels[row.status] || row.status}</span></div>
             <p className="mt-2 text-sm text-surface-200">{simpleReason(row)}</p>
-            <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-surface-400"><span>{row.observed_count} alertas del día {row.day} · Última: {formatTime(row.last_seen)}</span><span className="text-brand-300">Ver detalle →</span></div>
-          </button>)}
+            <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-surface-400"><span>{row.observed_count} alertas del día {row.day} · Última: {formatTime(row.last_seen)}</span><button type="button" onClick={() => { setIp(row.ip); setEvaluationId(null); setViewMode('detailed'); }} className="text-brand-300 hover:text-brand-200">Ver detalle →</button></div>
+          </div>)}
         </div>}
         {viewMode === 'detailed' && <div className="bg-surface-900 border border-surface-800 rounded-xl overflow-x-auto">
           <table className="w-full text-sm"><thead className="text-surface-400 text-left bg-surface-800/50"><tr>{['IP', 'Estado', 'Primera / última hora', 'Motivos', 'Agentes', 'Origen', 'Alertas / intentos', 'Reincidencia'].map(label => <th key={label} className="p-3 font-medium">{label}</th>)}</tr></thead>
             <tbody>{daily.data?.map(row => <tr key={row.id} className="border-t border-surface-800 hover:bg-surface-800/40 cursor-pointer" onClick={() => { setIp(row.ip); setEvaluationId(null); }}>
-              <td className="p-3 font-mono text-brand-300">{row.ip}</td>
+              <td className="p-3 font-mono text-brand-300"><span className="block">{row.ip}</span><Link to={reputationPath(row.ip)} onClick={event => event.stopPropagation()} className="mt-1 inline-flex items-center gap-1 rounded border border-brand-500 px-2 py-1 font-sans text-xs text-brand-300 hover:bg-brand-600 hover:text-white"><ShieldQuestion size={13} />Consulta reputación</Link></td>
               <td className="p-3 min-w-[180px]"><span className={`inline-block rounded px-2 py-1 text-xs ${statusStyle(row.status)}`}>{statusLabels[row.status] || row.status}</span>{row.legacy_coverage && <span className="ml-1 text-xs text-amber-300">Histórico parcial</span>}<div className="text-xs text-surface-400 mt-1">{row.status_reason}</div></td>
               <td className="p-3 whitespace-nowrap">{formatTime(row.first_seen)}<br />{formatTime(row.last_seen)}</td>
               <td className="p-3 min-w-[250px]">{row.reasons.join('; ') || '—'}</td><td className="p-3">{row.agent_names.join(', ')}</td>

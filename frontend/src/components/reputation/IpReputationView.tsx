@@ -8,6 +8,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, CheckCircle2, ExternalLink, Flag, Info, Loader2,
   Search, ShieldAlert, ShieldQuestion, ShieldX, Plus,
@@ -71,11 +72,11 @@ function SourceCard({
   );
 }
 
-export function IpReputationView() {
-  const [ip, setIp] = useState('');
-  const [query, setQuery] = useState('');
+function IpReputationContent({ initialIp }: { initialIp: string }) {
+  const [ip, setIp] = useState(initialIp);
+  const [query, setQuery] = useState(initialIp);
   const [added, setAdded] = useState('');
-  const [reportIp, setReportIp] = useState('');
+  const [reportIp, setReportIp] = useState(initialIp);
   const [cats, setCats] = useState<number[]>([]);
   const [reportComment, setReportComment] = useState('');
   const [incidentAt, setIncidentAt] = useState('');
@@ -356,6 +357,12 @@ export function IpReputationView() {
       </div>
     </div>
   );
+}
+
+export function IpReputationView() {
+  const [searchParams] = useSearchParams();
+  const initialIp = searchParams.get('ip')?.trim() ?? '';
+  return <IpReputationContent key={initialIp} initialIp={initialIp} />;
 }
 
 export default IpReputationView;

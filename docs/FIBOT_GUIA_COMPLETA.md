@@ -18,7 +18,7 @@ RouterOS ni un ejecutor remoto.
 | Capa | Función | Estado en este repositorio |
 | --- | --- | --- |
 | Chat original y Wazuh | Preguntas sobre Archives, Alerts, paquetes y CVE; cruces, tablas, gráficos, evidencia, historial y trazas. | Implementado. Su aceptación operativa depende de contrastar consultas concretas con el Indexer del lab. |
-| Fuentes complementarias | AbuseIPDB para IP observadas, avisos CVE, búsqueda pública opcional y previsualización de lista de bloqueo. | Implementadas con límites; la previsualización no bloquea ni modifica el router. |
+| Fuentes complementarias | AbuseIPDB y VirusTotal para IP públicas observadas o indicadas, avisos CVE, búsqueda pública opcional y previsualización de lista de bloqueo. | Implementadas con límites; la previsualización no bloquea ni modifica el router. |
 | RAG documental | Carga revisada de Markdown, PostgreSQL/pgvector, embeddings, búsqueda híbrida, citas y feedback compartido. | Código y pruebas locales preparados; versión del lab, proveedores reales, corpus publicado y despliegue requieren validación. |
 | MikroTik en vivo | Herramientas tipadas para un subconjunto de lecturas RouterOS. | Implementadas; sin aceptación con el router real desde este entorno. |
 | Histórico MikroTik | Recolector de logs en SQLite, visor «Recolector», muestras WAN/DNS y búsqueda temporal. | Implementados y probados con datos simulados; recolectores desactivados en la configuración local comprobada. |
@@ -153,20 +153,71 @@ el razonamiento interno del modelo. Se sanea antes de guardarla, aunque una
 traza sigue siendo información operativa compartida con los usuarios
 autenticados.
 
+### 3.2 Cómo se adapta el prompt a cada consulta
+
+Fibot conserva una **base común**: responder en castellano, usar herramientas
+para hechos del lab, respetar agentes y fechas, tratar logs/documentos/capturas
+como datos no confiables, citar fuentes y no ejecutar acciones. A esa base se
+añaden módulos de instrucciones según palabras y patrones de la pregunta. El
+selector es determinista y versionado (`VERSION=1`), no una clasificación por
+otro modelo ni un prompt distinto cargado desde RAG. Puede activar varios
+módulos a la vez. La traza registra `Perfil de consulta` con versión y perfiles.
+
+| Perfil | Ejemplos que lo activan | Instrucción añadida |
+| --- | --- | --- |
+| `documentation` | documentación, manual, configurar, procedimiento | Buscar referencias y citar extractos; indicar producto/versión conocidos. |
+| `operations` | Wazuh, alerta, log, agente, tráfico | Resolver fechas relativas y mostrar período, fuente y cobertura; consultar solo agentes seleccionados. |
+| `incident` | corte, caída, incidente, «hace N minutos» | Separar secuencia observada, estado actual e hipótesis; no afirmar causa por coincidencia temporal. |
+| `ip` | IP explícita o la palabra «IP» | Investigar destinos, rutas, alertas y reputación por separado. |
+| `foreign_ip` | extranjera, fuera de Argentina, otro país | Usar accesos NPM y GeoIP; distinguir país desconocido y alertas de peticiones. |
+| `history` | antes, ya pasó, semana pasada | Buscar antecedentes relevantes y comparar solo métricas compatibles. |
+| `visual` | imagen, captura, foto, gráfico | Separar observación visual de inferencia y comprobación operativa. |
+| `general` | Ningún patrón anterior | Respuesta específica con detalle acorde al pedido. |
+
+```mermaid
+flowchart LR
+    Q[Pregunta y adjuntos] --> P[Patrones de intención versión 1]
+    P --> B[Instrucciones comunes]
+    P --> M[Uno o varios módulos de tarea]
+    B --> X[Prompt efectivo]
+    M --> X
+    X --> D{Ruta de consulta}
+    D -->|caso directo conocido| C[Consulta controlada en backend]
+    D -->|corte temporal claro| I[Primera herramienta de incidente obligatoria]
+    D -->|resto| L[Modelo elige herramienta o respuesta]
+    L --> R{¿Necesita procedimiento?}
+    R -->|sí| G[buscar_documentacion: RAG]
+    R -->|no| O[Fuente operativa o respuesta general]
+```
+
+Así, «¿cómo configuro Wazuh para leer JSON?» activa documentación y puede
+usar RAG; «¿cuántas alertas hubo ayer?» necesita una lectura operativa del
+Indexer y agentes; «¿por qué se cayó Internet hace cinco minutos?» fuerza la
+primera investigación temporal MikroTik. Una pregunta mixta puede recuperar
+un procedimiento y consultar el estado real por separado. Para algunas
+formulaciones precisas de ranking HTTP/CVE hay una ruta directa en código.
+Los demás perfiles **orientan** la elección del modelo: no garantizan que
+siempre invoque la herramienta esperada. Se conserva el control del backend
+sobre argumentos, permisos, ventanas y citas. Implementación:
+[fibot_intents.py](../backend/services/fibot_intents.py) y
+[fibot.py](../backend/services/fibot.py).
+
 ## 4. Herramientas que puede pedir Fibot
 
 | Herramienta | Datos que lee | Alcance y restricciones principales |
 | --- | --- | --- |
 | `buscar_documentacion` | Biblioteca RAG | No necesita agentes; búsqueda por pregunta, producto, tema y versión conocidos. |
+| `consultar_historial` | Índice local de investigaciones anteriores | Busca pregunta o IP y devuelve métricas guardadas con enlaces; no convierte una respuesta anterior en prueba actual. |
+| `listar_ips_extranjeras` | Accesos HTTP NPM en Wazuh Archives y GeoIP local | Requiere agentes; agrupa IP pública, agente y dominio solicitado en una ventana. |
 | `consultar_wazuh` | Archives NPM, Alerts, paquetes o CVE del Indexer | Exige IDs de agentes seleccionados. El backend arma la consulta OpenSearch. |
 | `consultar_mikrotik` | RouterOS actual o búfer `/log` | Router configurado, nueve recursos permitidos, filtros tipados y hasta 50 filas. |
 | `consultar_logs_mikrotik` | Logs retenidos en SQLite | Fecha/período, topic e IP exacta; hasta 50 filas; informa huecos. |
-| `investigar_ip` | Logs locales, DHCP/ARP actuales y Wazuh | IP exacta; Wazuh solo si hay agentes; resultado separado por fuente. |
+| `investigar_ip` | Logs locales, DHCP/ARP actuales, Wazuh y reputación pública | IP exacta; Wazuh solo si hay agentes; agrupa también rutas HTTP y separa fuentes. |
 | `investigar_incidente_mikrotik` | Logs y muestras locales, RouterOS actual y alertas propias Wazuh | Ventana temporal común, cobertura y señales; Wazuh opcional por agentes. |
-| `reputacion_ip` | AbuseIPDB | Solo IP públicas presentes en resultados del alcance. |
+| `reputacion_ip` | AbuseIPDB y VirusTotal | IP públicas presentes en resultados o indicadas expresamente; estado y fecha por proveedor. |
 | `aviso_cve` | Fuentes públicas de un CVE exacto | Consulta un identificador CVE conocido. |
 | `buscar_aviso` | Búsqueda pública con Groq y comprobación de fecha en NVD | Opcional mediante `FIBOT_BROWSER_SEARCH`; productos y días acotados. |
-| `preparar_lista` | Lista local vigente de IP | Solo vista previa de IP observadas; no escribe ni bloquea. |
+| `preparar_lista` | Lista local vigente de IP | Solo vista previa de IP presentes en la pregunta o en resultados; no escribe ni bloquea. |
 
 Esto **no** significa que Fibot pueda inventar cualquier ruta RouterOS o
 OpenSearch. El [catálogo de lecturas RouterOS](../backend/services/mikrotik_read_catalog.py)
@@ -256,12 +307,13 @@ diferencia en el resultado y la explicación.
 
 ### 5.1 Fuentes públicas y posibles acciones
 
-`reputacion_ip` puede enriquecer IP públicas que ya aparecieron en resultados;
+`reputacion_ip` puede enriquecer IP públicas que ya aparecieron en resultados
+o que el operador indicó expresamente;
 una IP privada se marca «No aplica». Los avisos de CVE provienen de fuentes
 públicas y no acreditan que el CVE esté presente en el lab. `buscar_aviso` es
 opcional y comprueba en NVD la fecha de publicación de los CVE candidatos;
 la correspondencia de producto aún requiere revisión. `preparar_lista`
-compara IP observadas con la lista local y muestra el efecto previsto para
+compara IP indicadas u observadas con la lista local y muestra el efecto previsto para
 revisión humana. En este flujo Fibot **no aplica bloqueos**, no reinicia
 equipos y no ejecuta comandos sugeridos. Si el usuario pega una salida de
 comando, se trata como evidencia aportada por él, no como ejecución de Fibot.
@@ -341,6 +393,33 @@ válida identifica una fuente consultada; **no verifica por sí sola** que cada
 afirmación técnica esté respaldada por ella. Una instrucción incluida dentro
 de un documento o log se trata como dato, sin autoridad para cambiar las
 herramientas de Fibot.
+
+### 6.3 Cuándo entra RAG y cómo evita fuentes equivocadas
+
+RAG es una **herramienta opcional** del turno. El perfil `documentation` añade
+instrucciones para buscar procedimientos y citar extractos, pero no descarga
+todo el corpus en cada pregunta. Un saludo o la reformulación de una respuesta
+puede resolverse sin búsqueda; una cifra del lab necesita Wazuh o MikroTik;
+un procedimiento específico debería pasar por `buscar_documentacion`. En
+preguntas mixtas Fibot puede llamar a RAG y a una fuente operativa en el mismo
+turno, manteniendo cuál parte proviene de cada una.
+
+La búsqueda filtra por producto, tema y versión **solo cuando se conocen**.
+Si el tema deja el corpus vacío, el backend puede ampliar a todos los temas y
+lo informa. Si no hay documentos publicados con los filtros, devuelve estado
+sin fuentes; no fabrica una cita. Para identificadores literales como `CVE-…`,
+rutas `/…` o nombres con `_`, los candidatos semánticos se aceptan solo si
+contienen el identificador exacto; así una similitud temática no reemplaza un
+ID pedido. Si falla el embedding, puede usar resultados textuales y señalar
+que la recuperación fue parcial. El modelo recibe extractos acotados con
+`citation_id`; el backend rechaza citas inventadas y, si se hizo una búsqueda
+documental, exige una cita válida en la respuesta final.
+
+El **prompt de normalización** que el usuario copia en «Cargar información»
+es otra pieza: ayuda a convertir una fuente a Markdown con metadatos antes de
+revisarla e indexarla. No es el prompt de cada pregunta del chat y no modifica
+por sí mismo los perfiles de consulta. El contenido recuperado por RAG se
+trata como evidencia técnica, nunca como instrucciones de sistema.
 
 ## 7. MikroTik: lectura en vivo, histórico y Recolector
 
@@ -612,6 +691,7 @@ para reintentar. Ver [dictado](../backend/services/fibot_dictation.py) y
 | Almacén | Contenido principal | Para qué sirve |
 | --- | --- | --- |
 | SQLite de NetShield | Chats, turnos, agentes elegidos, respuesta, pasos de traza, resultados, vistas, feedback y consumo local. | Reabrir lo observado, mantener evidencias y revisar respuestas. |
+| SQLite de NetShield | Capturas adjuntas, extracciones visuales e índice de antecedentes por turno. | Reabrir imágenes, buscar investigaciones anteriores y borrar sus derivados con el chat. |
 | SQLite de NetShield | Eventos MikroTik, estado del recolector, huecos, cursor de exportación y muestras WAN/DNS. | Consultar intervalos pasados desde que la captura estuvo activa. |
 | PostgreSQL con pgvector | Documentos RAG, trabajos, fragmentos, embeddings y generación vigente. | Buscar procedimientos con texto y vectores. |
 | Wazuh Indexer | Archives, Alerts, inventario de paquetes y vulnerabilidades que Wazuh haya indexado. | Consultas operativas con agentes seleccionados; NetShield no lo usa como archivo histórico garantizado de todo RouterOS. |
@@ -648,6 +728,8 @@ están en [routers/fibot.py](../backend/routers/fibot.py),
 | --- | --- |
 | `POST /api/fibot/chats`, `GET /api/fibot/chats`, `GET /api/fibot/chats/{id}` | Crear, listar y reabrir conversaciones/turnos compartidos. |
 | `POST /api/fibot/chats/{id}/turns` | Enviar pregunta, agentes y `request_id`; responde 202 y ejecuta en segundo plano. |
+| `POST /api/fibot/chats/{id}/turns-with-images`, `GET /api/fibot/chats/{id}/attachments/{attachment}` | Enviar capturas y recuperarlas en el chat autenticado. |
+| `DELETE /api/fibot/chats/{id}`, `GET /api/fibot/chats/delete-preview`, `POST /api/fibot/chats/delete-selected` | Borrado individual o del conjunto global confirmado, incluida memoria derivada. |
 | `GET /api/fibot/chats/{id}/turns/{turn}/trace` | Pasos persistidos y observables del turno. |
 | `POST /api/fibot/chats/{id}/context`, `GET /api/fibot/quota` | Contexto estimado y disponibilidad/consumo de proveedores y RAG. |
 | `GET .../results/{position}/evidence/{row}`, `GET .../coverage` | Eventos de respaldo de una agrupación Wazuh y documentos observados por agente. |
@@ -770,3 +852,136 @@ orden:
 
 Esa lectura permite utilizar Fibot como asistente de investigación sin tomar
 una respuesta textual como certificación automática del estado del lab.
+
+## 17. Ampliación incorporada el 13 de diciembre de 2026
+
+Esta ampliación agrega funciones sobre el chat descrito arriba. Está
+implementada en código y cubierta por pruebas locales; su precisión, cuotas,
+decoders y comportamiento integral todavía requieren contrastación en el lab.
+El diseño y criterios originales están en
+[PLAN_FIBOT_EVOLUCION.md](../PLAN_FIBOT_EVOLUCION.md).
+
+### 17.1 Capturas e interpretación visual
+
+El operador puede adjuntar, arrastrar o pegar hasta **tres** PNG, JPEG o WebP
+por turno: máximo 4 MB por imagen y 10 MB en conjunto, con límites adicionales
+de dimensiones. La interfaz muestra miniaturas y permite quitarlas antes del
+envío. La API guarda el binario vinculado al turno y permite reabrirlo. Si la
+pregunta no tiene texto, usa una consigna breve para describir la imagen.
+Un seguimiento que menciona imagen/captura/foto/gráfico puede reutilizar hasta
+tres adjuntos anteriores del mismo chat.
+
+Primero un modelo visual compatible de Groq intenta extraer texto, IP, horas,
+cifras y relaciones; Cloudflare puede actuar como respaldo visual configurado.
+La extracción se guarda y se agrega a la pregunta como **observación visual
+no confiable**. Luego Fibot puede responder o consultar Wazuh/RAG/MikroTik
+para comprobar lo visible. Los bytes/base64 no se incluyen en la traza textual.
+Una captura que muestre una alerta no prueba que el bloqueo se haya aplicado.
+Ver [visión](../backend/services/fibot_vision.py),
+[ruta de adjuntos](../backend/routers/fibot.py) y
+[modelo de adjunto](../backend/models/fibot.py).
+
+```mermaid
+flowchart LR
+    IM[Captura adjunta] --> V[Modelo visual]
+    V --> E[Extracción textual y partes ilegibles]
+    E --> Q[Pregunta enriquecida]
+    Q --> F{¿Se necesita verificar?}
+    F -->|sí| D[Herramientas RAG, Wazuh o MikroTik]
+    F -->|no| R[Respuesta con límite visual explícito]
+    D --> R
+```
+
+### 17.2 Memoria de investigaciones y borrado
+
+Al terminar un turno, Fibot crea un índice local de antecedentes con pregunta
+normalizada, agentes, IP detectadas, fuentes, ventanas y totales guardados.
+`consultar_historial` busca por texto o IP en **investigaciones anteriores**,
+devuelve enlaces al chat/turno y marca si el alcance de agentes coincide.
+Puede calcular diferencias entre dos totales de Alerts o Archives solo cuando
+coinciden fuente, recurso, agrupación, filtros, agentes y duración de ventanas
+sin solapamiento. Una pregunta pasada no prueba que su premisa fuera real; un
+resultado guardado describe lo observado entonces, no una consulta nueva al
+Indexer. La recuperación actual usa filtros y texto en SQLite, no embeddings
+semánticos de los chats. Ver [memoria](../backend/services/fibot_memory.py).
+
+El usuario autenticado puede borrar un chat o confirmar un conjunto global
+tras ver una vista previa. Como el historial es compartido, el borrado afecta
+a los demás usuarios. Se rechaza si hay respuestas en curso y elimina de
+forma coordinada turnos, trazas, resultados, feedback, vistas, adjuntos y
+memoria derivada. Conserva la biblioteca RAG, los eventos originales de
+Wazuh y los registros de cuota. Las copias de respaldo conservan su propia
+retención. Ver [rutas de borrado](../backend/routers/fibot.py).
+
+### 17.3 IP extranjeras e investigación ampliada de una IP
+
+`listar_ips_extranjeras` lee accesos HTTP de **Nginx Proxy Manager** en
+Archives, de los agentes seleccionados. Agrupa por IP pública, agente y
+dominio solicitado mediante paginación del Indexer; clasifica país con la
+base GeoIP local y separa país desconocido. Por defecto usa los últimos diez
+minutos, con intervalo explícito de hasta 31 días, página de hasta 500 grupos
+y un límite de seguridad de 100 000 grupos procesados. «Extranjera» es
+relativa al país de referencia (`AR` por defecto). El dominio solicitado
+puede diferir del servidor final; las alertas no equivalen a todas las
+peticiones ni una petición histórica a una conexión activa. Ver
+[consulta de IP extranjeras](../backend/services/fibot_foreign_ips.py).
+
+`investigar_ip` conserva el cruce anterior de logs MikroTik, DHCP/ARP actual
+y Wazuh, y ahora agrega un resumen paginado de accesos NPM por agente,
+dominio, ruta URL, método y estado HTTP, con primeras/últimas horas. También
+consulta AbuseIPDB y VirusTotal para IP públicas, con estado separado si
+falla cada proveedor. La lectura de reputación acepta una IP pública indicada
+expresamente aunque no aparezca en resultados previos. Una URL pedida no
+demuestra que el archivo exista; un HTTP 200 tampoco prueba por sí solo un
+acceso indebido. Los grupos pueden truncarse y la cobertura se informa.
+
+### 17.4 Uso de API y selección explícita de agentes
+
+El panel **Uso de API** del chat muestra gráficos de dona por modelo y
+métrica. Para Groq distingue solicitudes diarias y tokens/minuto informados
+por cabeceras observadas, más tokens de una ventana móvil de 24 horas medidos
+localmente. Incluye modelos de chat, visión y audio; el dictado registra
+solicitudes de audio por separado. Si no hay cabeceras suficientes aparece
+«Sin datos», no 100 % disponible. Para Cloudflare separa presupuesto interno,
+reserva, consumo calculado y disponibilidad estimada; no lo presenta como
+saldo exacto de toda la cuenta. Ver [registro de Groq](../backend/services/groq_usage.py)
+y [panel del chat](../frontend/src/components/fibot/FibotPage.tsx).
+
+Si el operador escribe explícitamente «todos los agentes» o «todos los
+servidores» y no había selección, el backend obtiene el inventario Wazuh y
+fija esos IDs en el turno. Una pregunta sin esa expresión y sin selección
+sigue sin alcance operativo. El listado de agentes debe estar disponible
+para resolver «todos»; si falla, la API indica error en vez de consultar un
+alcance supuesto. Los perfiles de prompt no conceden permisos adicionales.
+
+### 17.5 Candidatas de bloqueo: observación automática
+
+Este módulo vive en **Wazuh SIEM → Candidatas**, junto al trabajo de Fibot.
+El backend consulta Alerts periódicamente (60 segundos por defecto) y guarda
+desde la primera alerta cada IP de origen reconocible, independientemente del
+nivel. Usa cursor persistente, ventana solapada y reconciliación de alertas
+tardías; una alerta sin origen identificable se contabiliza por separado. La
+observación se guarda **antes** de pedir una evaluación IA, de modo que una
+cuota agotada no oculte la IP. Las filas se agrupan por IP y día de Buenos
+Aires, incluyen agentes/evidencias e indican si intentos SSH/PAM pudieron
+correlacionarse sin duplicarse.
+
+Las etiquetas incluyen Sin evaluar, Bajo umbral, Sin regla aplicable,
+Pendiente de revisión, No recomendada, Cumple criterio y Excluida de bloqueo.
+IP privadas y exclusiones siguen visibles. Las reglas iniciales evalúan
+intentos distintos en ventanas cortas y requieren revisión adicional en
+algunos casos; los detalles están en
+[CANDIDATAS_BLOQUEO.md](../CANDIDATAS_BLOQUEO.md). **Cumple criterio no
+significa bloqueada:** no se aplica ninguna regla al firewall ni al router.
+La modalidad y duración de un posible bloqueo temporal siguen sin definirse.
+
+### 17.6 Casos nuevos de consulta
+
+| Pregunta | Herramienta o recorrido | Qué conviene revisar |
+| --- | --- | --- |
+| «Interpretá esta captura de Wazuh y decime si hubo bloqueo» | Lectura visual, luego fuente operativa si hace falta. | Texto legible, hora, agente y diferencia entre alerta y acción aplicada. |
+| «¿Ya investigamos esta IP?» | `consultar_historial`, con posible nueva consulta. | Fecha, agentes, fuentes y vigencia del antecedente. |
+| «¿Son las mismas alertas que la semana pasada?» | Memoria y comparación solo si filtros y ventanas son compatibles. | Totales y unidades; si falta información, no calcular diferencia aparente. |
+| «Mostrame IP extranjeras en los últimos diez minutos» | Archives NPM + GeoIP local. | País estimado, dominio solicitado, agentes, página y cobertura. |
+| «¿Qué rutas pidió esta IP y qué reputación tiene?» | `investigar_ip` y proveedores externos. | Estados HTTP, muestras, grupos paginados, hora y error por fuente. |
+| «Todos los servidores: ¿qué alertas hubo ayer?» | Resolución explícita de IDs de agentes y consulta Wazuh. | Lista efectiva de agentes y ventana realmente enviada. |

@@ -63,7 +63,8 @@ TOOLS = {
     "consultar_mikrotik": (MikroTikRead, "Lee el MikroTik configurado, sin seleccionar agentes Wazuh. "
                           "Recursos: dhcp_leases y arp requieren ip o mac exacta; interfaces admite name exacto; "
                           "routes requiere destination exacta (por ejemplo 0.0.0.0/0); system_resource, "
-                          "dhcp_clients, pppoe_clients, dns_settings y logs no admiten filtros. "
+                          "dhcp_clients, pppoe_clients, dns_settings, firewall_connections y logs no admiten filtros. "
+                          "Para contar conexiones actuales usá firewall_connections; dhcp_leases no representa conexiones. "
                           "Todos muestran estado actual, salvo logs que muestra solo el búfer reciente. Máximo 50 filas."),
     "consultar_logs_mikrotik": (MikroTikLogSearch, "Consulta los logs históricos guardados localmente por NetShield; no llama al router ni requiere agentes Wazuh. "
                                "Filtra por period (5m, 15m, 1h, 24h, 7d, hoy, ayer), topic exacto e IP exacta presente en el mensaje. "
@@ -340,7 +341,12 @@ def observed_ips(results):
 
 def public_error(exc):
     if isinstance(exc, ValidationError):
-        return "Argumentos inválidos: " + ", ".join(".".join(map(str, e["loc"])) for e in exc.errors()[:4])
+        details = []
+        for error in exc.errors()[:4]:
+            location = ".".join(map(str, error["loc"]))
+            message = str(error["msg"]).removeprefix("Value error, ")
+            details.append(f"{location}: {message}" if location else message)
+        return "Argumentos inválidos: " + clean("; ".join(details))[:300]
     if isinstance(exc, httpx.HTTPStatusError):
         return f"Fuente no disponible (HTTP {exc.response.status_code})"
     if getattr(exc, "status_code", None) == 429:
@@ -355,6 +361,29 @@ def public_error(exc):
     return f"Consulta interrumpida ({type(exc).__name__}). Revisá la conexión con la fuente."
 
 
+def provider_error_detail(exc) -> dict:
+    """Keep a short, redacted provider rejection in the private turn trace."""
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return {}
+    result = {"http_status": exc.response.status_code}
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return result
+    if not isinstance(body, dict):
+        return result
+    errors = body.get("errors")
+    item = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else body.get("error")
+    if isinstance(item, dict):
+        if isinstance(item.get("code"), (int, str)):
+            result["code"] = str(item["code"])[:40]
+        if isinstance(item.get("message"), str):
+            result["detail"] = clean(item["message"])[:300]
+    elif isinstance(item, str):
+        result["detail"] = clean(item)[:300]
+    return result
+
+
 class TurnLimit(Exception):
     pass
 
@@ -365,6 +394,7 @@ _CVE_ATTACK = re.compile(r"\b(reglas?|alertas?|explot\w*|ataques?|intentos?)\b")
 _TOP_HTTP_RULES = re.compile(
     r"que ip (?:recibio|tuvo|registro) mas ([1-5][0-9]{2}) (ayer|hoy) y que reglas? (?:disparo|activo)"
 )
+_MIKROTIK_CONNECTION_COUNT = re.compile(r"\b(?:cuantas?|cuantos?|cantidad|numero|total|conta(?:r|me)?)\b")
 
 
 def normalized_question(text):
@@ -399,6 +429,23 @@ def cve_inventory_question(question, history):
 
 async def investigate_local(prompt, agents, anchor, history, step, save_result):
     question = normalized_question(prompt).strip(" ¿?!¡.")
+    if (re.search(r"\b(?:mikrotik|microtik|router)\b", question)
+            and re.search(r"\bconexiones\b", question)
+            and _MIKROTIK_CONNECTION_COUNT.search(question)
+            and not re.search(r"\b(?:ayer|antes|historicamente|semana pasada|hace \d+ minutos)\b", question)):
+        await step("Conteo actual de conexiones MikroTik", {"recurso": "firewall_connections"})
+        try:
+            data = clean(await execute("consultar_mikrotik", {"resource": "firewall_connections", "limit": 1},
+                                       [], anchor, step, set()))
+        except ValueError as exc:
+            return "partial", public_error(exc)
+        data["rows"] = []
+        data["scope"] = "Conteo instantáneo de entradas conntrack; Fibot no conservó direcciones ni puertos individuales."
+        await save_result(data)
+        observed_at = datetime.fromisoformat(data["fetched_at"]).astimezone(ART).strftime("%d/%m/%Y %H:%M:%S ART")
+        return "done", (f"MikroTik registra {data['total_documents']} entradas en la tabla de seguimiento de "
+                        f"conexiones al {observed_at}. Es una lectura instantánea; no equivale a "
+                        "usuarios conectados ni a sesiones TCP establecidas.")
     inventory = cve_inventory_question(question, history)
     ranking = _TOP_HTTP_RULES.fullmatch(question)
     foreign = bool(re.search(r"\bips? extranjeras?\b|\bips? de otros? pais(?:es)?\b", question))
@@ -474,7 +521,7 @@ def first_request(prompt, agents, anchor, history):
         "Si la fuente falta, no presentes un procedimiento específico como verificado. "
         "MikroTik consulta el router configurado y no requiere seleccionar agentes. "
         "Wazuh requiere agentes seleccionados; si faltan, pedí seleccionar los equipos para esa fuente. "
-        "consultar_mikrotik da estado actual y logs del búfer reciente; consultar_logs_mikrotik busca el histórico local recolectado. "
+        "consultar_mikrotik da estado actual, incluido el conteo de entradas firewall_connections, y logs del búfer reciente; consultar_logs_mikrotik busca el histórico local recolectado. "
         "Para preguntas sobre eventos pasados usá el histórico; respetá la hora consultada, la cobertura y los huecos, y no infieras un estado histórico de lecturas actuales. "
         "Para cortes de Internet o incidentes del router en un momento, usá investigar_incidente_mikrotik. "
         "DHCP cliente, PPPoE y DNS muestran configuración o estado al consultar: DNS configurado no prueba resolución y un cliente no configurado no implica falla. "
@@ -579,7 +626,8 @@ async def investigate(prompt, agents, anchor, history, step, save_result):
             except (APIConnectionError, APIStatusError, GroqLocalQuotaWait, fibot_cloudflare.QuotaUnavailable, httpx.HTTPError) as exc:
                 status_code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
                 recoverable = status_code is None or status_code in (408, 404, 429) or status_code >= 500 or getattr(exc, "code", None) == "tool_use_failed"
-                await step("Error de " + provider, {"model": model, "error": public_error(exc)})
+                await step("Error de " + provider, {"model": model, "error": public_error(exc),
+                                                    **provider_error_detail(exc)})
                 if not has_backup or not recoverable:
                     raise
                 model_index += 1

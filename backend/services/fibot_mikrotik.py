@@ -14,7 +14,7 @@ from services.mikrotik_service import MikroTikUnavailable, get_mikrotik_service
 
 
 RESOURCE = Literal["dhcp_leases", "arp", "interfaces", "routes", "system_resource", "logs",
-                   "dhcp_clients", "pppoe_clients", "dns_settings"]
+                   "dhcp_clients", "pppoe_clients", "dns_settings", "firewall_connections"]
 FILTERS = {
     "dhcp_leases": frozenset({"ip", "mac"}),
     "arp": frozenset({"ip", "mac"}),
@@ -25,6 +25,7 @@ FILTERS = {
     "dhcp_clients": frozenset(),
     "pppoe_clients": frozenset(),
     "dns_settings": frozenset(),
+    "firewall_connections": frozenset(),
 }
 
 
@@ -98,6 +99,8 @@ async def read_mikrotik(q: MikroTikRead) -> dict:
         elif q.resource == "dns_settings":
             current = await service.get_dns_settings()
             rows = [current] if current else []
+        elif q.resource == "firewall_connections":
+            rows = await service.get_connections()
         else:
             rows = await service.get_logs(limit=q.limit)
     except MikroTikUnavailable as exc:
@@ -111,6 +114,9 @@ async def read_mikrotik(q: MikroTikRead) -> dict:
              else "Estado actual del router; no reconstruye estados anteriores.")
     if q.resource == "dns_settings":
         scope += " La configuración DNS no comprueba que una resolución funcione."
+    if q.resource == "firewall_connections":
+        scope = ("Entradas actuales de la tabla de seguimiento de conexiones (conntrack). "
+                 "Es una lectura instantánea; no equivale a usuarios conectados ni a sesiones TCP establecidas.")
     if truncated:
         scope += f" Se muestran {q.limit} de {total} coincidencias."
     return {

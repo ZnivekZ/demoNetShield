@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CalendarDays, RefreshCw, Save, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { candidateApi } from '../../services/candidateApi';
-import type { CandidateRule, CandidateRuleInput } from '../../services/candidateApi';
+import type { CandidateRow, CandidateRule, CandidateRuleInput } from '../../services/candidateApi';
 
 const todayART = () => {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
@@ -20,9 +20,21 @@ const formatTime = (value: string | null | undefined) => value
   : '—';
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+const statusLabels: Record<string, string> = {
+  sin_evaluar: 'Sin evaluar', bajo_umbral: 'Bajo umbral', sin_regla: 'Sin regla aplicable',
+  pendiente_revision: 'Pendiente de revisión', no_recomendada: 'No recomendada',
+  cumple_criterio: 'Cumple criterio', excluida: 'Excluida de bloqueo',
+};
+const statusStyle = (status: string) => status === 'cumple_criterio'
+  ? 'bg-red-900 text-red-200' : status === 'bajo_umbral'
+    ? 'bg-amber-900 text-amber-200' : 'bg-surface-700 text-surface-200';
+const simpleReason = (row: CandidateRow) => row.status === 'cumple_criterio'
+  ? 'Alcanzó el criterio de recomendación. No se aplicó un bloqueo.'
+  : row.status_reason || 'Se registró la alerta; todavía no hay una decisión.';
 
 export default function BlockCandidatesPage() {
   const qc = useQueryClient();
+  const [viewMode, setViewMode] = useState<'simple' | 'detailed'>('simple');
   const [tab, setTab] = useState<'daily' | 'rules' | 'config'>('daily');
   const [day, setDay] = useState(todayART);
   const [page, setPage] = useState(1);
@@ -30,6 +42,7 @@ export default function BlockCandidatesPage() {
   const [agentFilter, setAgentFilter] = useState('');
   const [minLevelFilter, setMinLevelFilter] = useState('');
   const previousToday = useRef(todayART());
+  const historyRef = useRef<HTMLDivElement>(null);
   const [ip, setIp] = useState<string | null>(null);
   const [ipSearch, setIpSearch] = useState('');
   const [evaluationId, setEvaluationId] = useState<number | null>(null);
@@ -47,12 +60,12 @@ export default function BlockCandidatesPage() {
   const days = useQuery({ queryKey: ['candidates', 'days'], queryFn: candidateApi.days, refetchInterval: 15_000 });
   const daily = useQuery({ queryKey: ['candidates', 'daily', day, page, statusFilter, agentFilter, minLevelFilter],
     queryFn: () => candidateApi.daily(day, page, statusFilter, agentFilter, minLevelFilter), refetchInterval: 15_000 });
-  const rules = useQuery({ queryKey: ['candidates', 'rules'], queryFn: candidateApi.rules });
-  const history = useQuery({ queryKey: ['candidates', 'history', ip], queryFn: () => candidateApi.history(ip!), enabled: !!ip, refetchInterval: 15_000 });
-  const evaluation = useQuery({ queryKey: ['candidates', 'evaluation', evaluationId], queryFn: () => candidateApi.evaluation(evaluationId!), enabled: evaluationId !== null });
+  const rules = useQuery({ queryKey: ['candidates', 'rules'], queryFn: candidateApi.rules, enabled: viewMode === 'detailed' && tab === 'rules' });
+  const history = useQuery({ queryKey: ['candidates', 'history', ip], queryFn: () => candidateApi.history(ip!), enabled: viewMode === 'detailed' && !!ip, refetchInterval: 15_000 });
+  const evaluation = useQuery({ queryKey: ['candidates', 'evaluation', evaluationId], queryFn: () => candidateApi.evaluation(evaluationId!), enabled: viewMode === 'detailed' && evaluationId !== null });
   const scanStatus = useQuery({ queryKey: ['candidates', 'scan-status'], queryFn: candidateApi.scanStatus, refetchInterval: 5000 });
-  const sources = useQuery({ queryKey: ['candidates', 'sources'], queryFn: candidateApi.sources, refetchInterval: 30_000 });
-  const missing = useQuery({ queryKey: ['candidates', 'missing-origin', day], queryFn: () => candidateApi.missingOrigin(day), refetchInterval: 15_000 });
+  const sources = useQuery({ queryKey: ['candidates', 'sources'], queryFn: candidateApi.sources, enabled: viewMode === 'detailed' && tab === 'daily', refetchInterval: 30_000 });
+  const missing = useQuery({ queryKey: ['candidates', 'missing-origin', day], queryFn: () => candidateApi.missingOrigin(day), enabled: viewMode === 'detailed' && tab === 'daily', refetchInterval: 15_000 });
   const prompt = promptInput ?? config.data?.prompt_text ?? '';
   const pollSeconds = pollSecondsInput ?? config.data?.poll_seconds ?? 60;
   const includedAgents = includedAgentsInput ?? config.data?.included_agent_ids.join(', ') ?? '';
@@ -80,6 +93,10 @@ export default function BlockCandidatesPage() {
     }
   }, [scanStatus.data?.running, scanStatus.data?.result, qc, ip]);
 
+  useEffect(() => {
+    if (viewMode === 'detailed' && ip) historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [viewMode, ip]);
+
   const scan = useMutation({ mutationFn: () => candidateApi.scan(day), onSuccess: () => { setFormMessage('Análisis iniciado.'); void scanStatus.refetch(); }, onError: (error: Error) => setFormMessage(error.message) });
   const quickScan = useMutation({ mutationFn: () => candidateApi.scan(todayART(), 20), onSuccess: () => { setDay(todayART()); setFormMessage('Lectura de los últimos 20 minutos iniciada.'); void scanStatus.refetch(); }, onError: (error: Error) => setFormMessage(error.message) });
   const saveConfig = useMutation({ mutationFn: candidateApi.updateConfig, onSuccess: () => { setFormMessage('Configuración guardada.'); void qc.invalidateQueries({ queryKey: ['candidates', 'config'] }); }, onError: (error: Error) => setFormMessage(error.message) });
@@ -100,23 +117,30 @@ export default function BlockCandidatesPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2"><ShieldCheck className="text-brand-400" /> Candidatas a bloqueo</h1>
-          <p className="text-sm text-surface-400 mt-1">Experimento aislado: decisiones registradas, sin carga a la lista de bloqueo ni al MikroTik.</p>
+          <p className="text-sm text-surface-400 mt-1">IP observadas en alertas Wazuh. Esta pantalla no bloquea direcciones.</p>
         </div>
-        <div className="text-xs text-surface-400 bg-surface-900 rounded-lg px-3 py-2 border border-surface-800">
-          {config.data?.enabled ? 'Monitoreo automático activo' : 'Monitoreo automático pausado'} · Zona horaria ART
+        <div className="flex items-center gap-3">
+          <div role="group" aria-label="Vista de candidatas" className="flex rounded-lg border border-surface-700 p-1 bg-surface-900 text-sm">
+            <button type="button" aria-pressed={viewMode === 'simple'} onClick={() => { setViewMode('simple'); setTab('daily'); }} className={`rounded px-3 py-1.5 ${viewMode === 'simple' ? 'bg-brand-600 text-white' : 'text-surface-400'}`}>Vista simple</button>
+            <button type="button" aria-pressed={viewMode === 'detailed'} onClick={() => setViewMode('detailed')} className={`rounded px-3 py-1.5 ${viewMode === 'detailed' ? 'bg-brand-600 text-white' : 'text-surface-400'}`}>Vista detallada</button>
+          </div>
         </div>
       </div>
 
-      <div className="flex gap-2 border-b border-surface-800 pb-2">
+      {viewMode === 'detailed' && <div className="flex gap-2 border-b border-surface-800 pb-2">
         {([['daily', 'Por día', CalendarDays], ['rules', 'Reglas', SlidersHorizontal], ['config', 'Configuración e IA', Bot]] as const).map(([key, label, Icon]) => (
           <button key={key} onClick={() => setTab(key)} className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm ${tab === key ? 'bg-brand-600 text-white' : 'text-surface-400 hover:bg-surface-800'}`}><Icon size={16} />{label}</button>
         ))}
-      </div>
+      </div>}
 
       {formMessage && <div role="status" className="text-sm bg-surface-900 border border-surface-700 rounded-lg p-3">{formMessage}</div>}
 
       {tab === 'daily' && <div className="space-y-5">
-        <div className="bg-surface-900 border border-surface-800 rounded-xl p-4 space-y-3">
+        {viewMode === 'simple' && <div className="flex flex-wrap gap-2 items-center justify-between rounded-xl border border-surface-800 bg-surface-900 p-4 text-sm">
+          <span>{config.data?.enabled ? 'Monitoreo automático activo' : 'Monitoreo automático pausado'} · {days.data?.find(item => item.day === day)?.count ?? daily.data?.length ?? '—'} IP observadas el {day}</span>
+          <span className="text-surface-400">Última sincronización: {formatTime(config.data?.cursor_at)}</span>
+        </div>}
+        {viewMode === 'detailed' && <div className="bg-surface-900 border border-surface-800 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-3"><h2 className="font-semibold text-sm">Recepción desde Wazuh Indexer</h2><button onClick={() => void sources.refetch()} className="text-xs text-brand-300 flex items-center gap-1"><RefreshCw size={13} /> Actualizar</button></div>
           <div className="grid gap-3 md:grid-cols-2">{sources.data?.map(source => <div key={source.source} className="border border-surface-700 rounded-lg p-3 text-sm">
             <div className="flex justify-between gap-2"><strong className="capitalize">{source.source}</strong><span className={source.status === 'receiving' ? 'text-green-400' : source.status === 'error' ? 'text-red-400' : 'text-amber-300'}>{source.status === 'receiving' ? 'Llegando' : source.status === 'error' ? 'Error' : 'Sin eventos recientes'}</span></div>
@@ -129,38 +153,45 @@ export default function BlockCandidatesPage() {
           <p className="text-xs text-surface-500">Cada IP de origen reconocible en alertas aparece automáticamente, aunque esté bajo el umbral. Última sincronización: {formatTime(config.data?.cursor_at)}.</p>
           {typeof config.data?.last_run?.backlog_seconds === 'number' && Number(config.data.last_run.backlog_seconds) > 60 && <p className="text-xs text-amber-300">Recuperando eventos atrasados: {Math.ceil(Number(config.data.last_run.backlog_seconds)/60)} minutos de atraso estimado.</p>}
           {!!missing.data?.count && <details className="text-xs text-amber-300"><summary>{missing.data.count} alertas del día sin IP de origen identificable</summary><div className="mt-2 max-h-32 overflow-auto">{missing.data.examples.map(item=><p key={item.ref}>{formatTime(item.at)} · agente {item.agent_id} · nivel {item.level} · {item.description} · ref {item.ref}</p>)}</div></details>}
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-3">
           <label className="text-sm">Día <input type="date" value={day} max={todayART()} onChange={event => { setDay(event.target.value); setPage(1); setIp(null); setEvaluationId(null); }} className="ml-2 bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-surface-100" /></label>
           <select aria-label="Filtrar por estado" value={statusFilter} onChange={event => {setStatusFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm"><option value="">Todos los estados</option>{[['sin_evaluar','Sin evaluar'],['bajo_umbral','Bajo umbral'],['sin_regla','Sin regla'],['pendiente_revision','Pendiente'],['no_recomendada','No recomendada'],['cumple_criterio','Cumple criterio'],['excluida','Excluida']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
-          <input aria-label="Filtrar por agente" placeholder="ID de agente" value={agentFilter} onChange={event => {setAgentFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm w-28"/>
-          <input aria-label="Nivel mínimo" type="number" min="0" max="16" placeholder="Nivel ≥" value={minLevelFilter} onChange={event => {setMinLevelFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm w-24"/>
+          {viewMode === 'detailed' && <><input aria-label="Filtrar por agente" placeholder="ID de agente" value={agentFilter} onChange={event => {setAgentFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm w-28"/>
+          <input aria-label="Nivel mínimo" type="number" min="0" max="16" placeholder="Nivel ≥" value={minLevelFilter} onChange={event => {setMinLevelFilter(event.target.value);setPage(1);}} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm w-24"/></>}
           {scanStatus.data?.running && <span className="text-sm text-brand-300">Analizando eventos…</span>}
           {scanStatus.data?.error && <span className="text-sm text-red-400">{scanStatus.data.error}</span>}
-          <form onSubmit={event => { event.preventDefault(); setIp(ipSearch.trim()); setEvaluationId(null); }} className="flex gap-2 ml-auto">
+          {viewMode === 'detailed' && <form onSubmit={event => { event.preventDefault(); setIp(ipSearch.trim()); setEvaluationId(null); }} className="flex gap-2 ml-auto">
             <input aria-label="Buscar historial de IP" placeholder="Historial de IP" value={ipSearch} onChange={event => setIpSearch(event.target.value)} className="bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm" />
             <button className="border border-surface-700 rounded-lg px-3 py-2 text-sm">Buscar</button>
-          </form>
+          </form>}
         </div>
         {config.data?.last_error && <p className="text-sm text-red-400">Último análisis falló: {config.data.last_error}</p>}
-        {Array.isArray(config.data?.last_run?.warnings) && (config.data.last_run.warnings as string[]).map(warning => <p key={warning} className="text-sm text-amber-300">{warning}</p>)}
-        <div className="flex flex-wrap gap-2 text-xs">{days.data?.slice(0, 30).map(item => <button key={item.day} onClick={() => {setDay(item.day);setPage(1);}} className={`px-3 py-1.5 rounded-full border ${day === item.day ? 'border-brand-400 text-brand-300' : 'border-surface-700 text-surface-400'}`}>{item.day} · {item.count}</button>)}</div>
-        <div className="bg-surface-900 border border-surface-800 rounded-xl overflow-x-auto">
+        {viewMode === 'detailed' && <>{Array.isArray(config.data?.last_run?.warnings) && (config.data.last_run.warnings as string[]).map(warning => <p key={warning} className="text-sm text-amber-300">{warning}</p>)}
+        <div className="flex flex-wrap gap-2 text-xs">{days.data?.slice(0, 30).map(item => <button key={item.day} onClick={() => {setDay(item.day);setPage(1);}} className={`px-3 py-1.5 rounded-full border ${day === item.day ? 'border-brand-400 text-brand-300' : 'border-surface-700 text-surface-400'}`}>{item.day} · {item.count}</button>)}</div></>}
+        {viewMode === 'simple' && <div className="space-y-2" aria-label="IP observadas">
+          {daily.data?.map(row => <button key={row.id} type="button" onClick={() => { setIp(row.ip); setEvaluationId(null); setViewMode('detailed'); }} className="w-full text-left rounded-xl border border-surface-800 bg-surface-900 p-4 hover:border-brand-500 focus-visible:outline focus-visible:outline-brand-400">
+            <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono font-semibold text-brand-300">{row.ip}</span><span className={`rounded px-2 py-1 text-xs ${statusStyle(row.status)}`}>{statusLabels[row.status] || row.status}</span></div>
+            <p className="mt-2 text-sm text-surface-200">{simpleReason(row)}</p>
+            <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-surface-400"><span>{row.observed_count} alertas · Última: {formatTime(row.last_seen)}</span><span className="text-brand-300">Ver detalle →</span></div>
+          </button>)}
+        </div>}
+        {viewMode === 'detailed' && <div className="bg-surface-900 border border-surface-800 rounded-xl overflow-x-auto">
           <table className="w-full text-sm"><thead className="text-surface-400 text-left bg-surface-800/50"><tr>{['IP', 'Estado', 'Primera / última hora', 'Motivos', 'Agentes', 'Origen', 'Alertas / intentos', 'Reincidencia'].map(label => <th key={label} className="p-3 font-medium">{label}</th>)}</tr></thead>
             <tbody>{daily.data?.map(row => <tr key={row.id} className="border-t border-surface-800 hover:bg-surface-800/40 cursor-pointer" onClick={() => { setIp(row.ip); setEvaluationId(null); }}>
               <td className="p-3 font-mono text-brand-300">{row.ip}</td>
-              <td className="p-3 min-w-[180px]"><span className={`inline-block rounded px-2 py-1 text-xs ${row.status === 'cumple_criterio' ? 'bg-red-900 text-red-200' : row.status === 'bajo_umbral' ? 'bg-amber-900 text-amber-200' : 'bg-surface-700 text-surface-200'}`}>{({ sin_evaluar: 'Sin evaluar', bajo_umbral: 'Bajo umbral', sin_regla: 'Sin regla aplicable', pendiente_revision: 'Pendiente de revisión', no_recomendada: 'No recomendada', cumple_criterio: 'Cumple criterio', excluida: 'Excluida de bloqueo' } as Record<string, string>)[row.status] || row.status}</span>{row.legacy_coverage && <span className="ml-1 text-xs text-amber-300">Histórico parcial</span>}<div className="text-xs text-surface-400 mt-1">{row.status_reason}</div></td>
+              <td className="p-3 min-w-[180px]"><span className={`inline-block rounded px-2 py-1 text-xs ${statusStyle(row.status)}`}>{statusLabels[row.status] || row.status}</span>{row.legacy_coverage && <span className="ml-1 text-xs text-amber-300">Histórico parcial</span>}<div className="text-xs text-surface-400 mt-1">{row.status_reason}</div></td>
               <td className="p-3 whitespace-nowrap">{formatTime(row.first_seen)}<br />{formatTime(row.last_seen)}</td>
               <td className="p-3 min-w-[250px]">{row.reasons.join('; ') || '—'}</td><td className="p-3">{row.agent_names.join(', ')}</td>
               <td className="p-3">{row.decision_source === 'observation' ? 'Alerta Wazuh' : row.decision_source === 'automatic+ai' ? 'Automático + IA' : row.decision_source === 'ai' ? 'IA' : 'Automático'}<br /><span className="text-xs text-surface-500">{row.sources.join(', ')}</span></td>
               <td className="p-3">{row.observed_count} alertas<br />{row.attempt_count === null ? 'Intentos sin confirmar' : `${row.attempt_count}${row.threshold_count ? `/${row.threshold_count}` : ''} intentos`}<br /><span className="text-xs text-surface-500">Nivel máximo {row.max_level}</span></td><td className="p-3">{row.days_seen} día(s)</td>
             </tr>)}</tbody></table>
-          {daily.isLoading && <p className="p-4 text-sm text-surface-400">Cargando…</p>}
-          {daily.isError && <p className="p-4 text-sm text-red-400">No se pudo cargar el día.</p>}
-          {daily.data?.length === 0 && <p className="p-4 text-sm text-surface-400">No hay IP observadas para este día. Revisá el estado de recepción y sincronización.</p>}
-        </div>
+        </div>}
+        {daily.isLoading && <p className="p-4 text-sm text-surface-400">Cargando…</p>}
+        {daily.isError && <p className="p-4 text-sm text-red-400">No se pudo cargar el día.</p>}
+        {daily.data?.length === 0 && <p className="p-4 text-sm text-surface-400">No hay IP observadas para este día. Revisá el estado de recepción y sincronización.</p>}
         <div className="flex items-center gap-3 text-sm"><button disabled={page <= 1} onClick={()=>setPage(value=>value-1)} className="border border-surface-700 rounded px-3 py-1 disabled:opacity-40">Anterior</button><span>Página {page}</span><button disabled={(daily.data?.length ?? 0) < 100} onClick={()=>setPage(value=>value+1)} className="border border-surface-700 rounded px-3 py-1 disabled:opacity-40">Siguiente</button></div>
-        {ip && <div className="bg-surface-900 border border-surface-800 rounded-xl p-5 space-y-4">
+        {viewMode === 'detailed' && ip && <div ref={historyRef} className="bg-surface-900 border border-surface-800 rounded-xl p-5 space-y-4">
           <div className="flex justify-between"><h2 className="text-lg font-semibold">Historial de {ip}</h2><button onClick={() => { setIp(null); setEvaluationId(null); }} className="text-sm text-surface-400">Cerrar</button></div>
           <p className="text-sm text-surface-400">{history.data?.days_seen ?? '…'} días con observaciones. Se conservan también las evaluaciones sin recomendación.</p>
           {history.isError && <p className="text-sm text-red-400">IP inválida o no se pudo cargar el historial.</p>}

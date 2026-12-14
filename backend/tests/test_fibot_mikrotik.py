@@ -1,12 +1,16 @@
 """Fibot MikroTik reads stay typed, scoped and read-only without network access."""
 
 import json
+import os
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from pydantic import ValidationError
+
+os.environ.setdefault("JWT_SECRET_KEY", "test-secret-for-fibot-mikrotik-32-chars")
 
 from services import fibot, fibot_mikrotik
 from services.fibot_mikrotik import MikroTikRead
@@ -28,6 +32,7 @@ class MikroTikReadValidationTests(unittest.TestCase):
             {"resource": "interfaces", "limit": 51},
             {"resource": "pppoe_clients", "name": "pppoe-out1"},
             {"resource": "dns_settings", "ip": "192.0.2.1"},
+            {"resource": "firewall_connections", "ip": "192.0.2.1"},
         ):
             with self.subTest(args=args), self.assertRaises(ValidationError):
                 MikroTikRead.model_validate(args)
@@ -44,6 +49,21 @@ class MikroTikReadValidationTests(unittest.TestCase):
         names = {tool["function"]["name"] for tool in request["tools"]}
         self.assertIn("consultar_mikrotik", names)
         self.assertIn("no requiere seleccionar agentes", request["messages"][0]["content"])
+
+    def test_invalid_mikrotik_arguments_explain_required_filter(self):
+        with self.assertRaises(ValidationError) as raised:
+            MikroTikRead(resource="dhcp_leases")
+        self.assertIn("indicá una IP o MAC", fibot.public_error(raised.exception))
+
+    def test_cloudflare_rejection_keeps_sanitized_reason(self):
+        response = httpx.Response(400, request=httpx.Request("POST", "https://api.cloudflare.com/ai/v1/chat/completions"),
+                                  json={"errors": [{"code": 1234, "message": "Invalid tool_choice token=secret-value"}]})
+        with self.assertRaises(httpx.HTTPStatusError) as raised:
+            response.raise_for_status()
+        detail = fibot.provider_error_detail(raised.exception)
+        self.assertEqual(detail["code"], "1234")
+        self.assertIn("Invalid tool_choice", detail["detail"])
+        self.assertNotIn("secret-value", detail["detail"])
 
 
 class MikroTikReadExecutionTests(unittest.IsolatedAsyncioTestCase):
@@ -125,6 +145,35 @@ class MikroTikReadExecutionTests(unittest.IsolatedAsyncioTestCase):
         service.get_logs.assert_awaited_once_with(limit=3)
         self.assertIn("búfer", data["scope"])
         self.assertEqual(data["rows"], [{"message": "link down"}])
+
+    async def test_connection_count_uses_current_conntrack_table(self):
+        service = SimpleNamespace(get_connections=AsyncMock(return_value=[
+            {"src_address": "192.0.2.1"}, {"src_address": "192.0.2.2"},
+        ]))
+        with patch.object(fibot_mikrotik, "get_mikrotik_service", return_value=service):
+            data = await fibot_mikrotik.read_mikrotik(MikroTikRead(resource="firewall_connections", limit=1))
+        service.get_connections.assert_awaited_once()
+        self.assertEqual(data["path"], "/ip/firewall/connection")
+        self.assertEqual(data["total_documents"], 2)
+        self.assertEqual(len(data["rows"]), 1)
+        self.assertTrue(data["truncated"])
+        self.assertIn("conntrack", data["scope"])
+
+    async def test_current_connection_question_answers_without_provider(self):
+        data = {"source": "MikroTik", "resource": "firewall_connections", "total_documents": 42,
+                "rows": [{"src_address": "192.0.2.1"}], "truncated": True,
+                "fetched_at": ANCHOR.isoformat()}
+        step, save = AsyncMock(), AsyncMock()
+        with patch.object(fibot, "read_mikrotik", new=AsyncMock(return_value=data)) as read, \
+             patch.object(fibot, "ask_groq", new=AsyncMock(side_effect=AssertionError("No debe usar IA"))):
+            status, answer = await fibot.investigate(
+                "decime cuantas conexiones activas detecta el microtik?", [], ANCHOR, [], step, save)
+        self.assertEqual(status, "done")
+        self.assertIn("42 entradas", answer)
+        self.assertIn("lectura instantánea", answer)
+        read.assert_awaited_once()
+        save.assert_awaited_once()
+        self.assertEqual(save.await_args.args[0]["rows"], [])
 
     async def test_router_failure_has_safe_public_error(self):
         service = SimpleNamespace(get_arp_table=AsyncMock(side_effect=MikroTikUnavailable("host:8728")))

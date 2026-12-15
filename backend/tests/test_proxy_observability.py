@@ -3,9 +3,13 @@ import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
 os.environ.setdefault("JWT_SECRET_KEY", "local-test-proxies-32-characters-long")
 
 from services import proxy_observability as proxy
+from routers import proxies as proxy_router
 
 
 def source(agent_id="010", location="/data/logs/proxy-host-3_access.log", fields=None):
@@ -37,6 +41,29 @@ class ProxyRules(unittest.TestCase):
         self.assertEqual(proxy.status_aggs(fields["status"], fields["status_kind"])
                          ["filters"]["filters"]["s5"],
                          {"range": {"data.id": {"gte": 500, "lt": 600}}})
+
+
+class ProxyRouterValidation(unittest.IsolatedAsyncioTestCase):
+    async def test_period_query_is_parsed_for_every_proxy_endpoint(self):
+        app = FastAPI()
+        app.include_router(proxy_router.router)
+        cases = (
+            ("/api/proxies/overview", "overview"),
+            ("/api/proxies/sites/example.org", "site_detail"),
+            ("/api/proxies/ips/multi-site", "multi_site_ips"),
+        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for path, service_name in cases:
+                with self.subTest(path=path), patch.object(
+                    proxy_router.proxy, service_name, new=AsyncMock(return_value={})
+                ) as service:
+                    for hours in (1, 6, 24, 168):
+                        response = await client.get(path, params={"hours": hours})
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], hours)
+                    self.assertEqual((await client.get(path)).status_code, 200)
+                    self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], 24)
+                    self.assertEqual((await client.get(path, params={"hours": 12})).status_code, 422)
 
 
 class ProxyQueries(unittest.IsolatedAsyncioTestCase):

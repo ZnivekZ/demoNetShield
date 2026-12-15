@@ -1,15 +1,19 @@
 """Read-only observability of web proxies through Wazuh Indexer."""
 from __future__ import annotations
 
-from typing import Literal
-
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from schemas.common import APIResponse
 from services import proxy_observability as proxy
 
 router = APIRouter(prefix="/api/proxies", tags=["Proxies"])
-Period = Literal[1, 6, 24, 168]
+PERIODS = (1, 6, 24, 168)
+
+
+async def valid_period(hours: int = Query(24)) -> int:
+    if hours not in PERIODS:
+        raise HTTPException(422, "Período inválido: elegí 1, 6, 24 o 168 horas")
+    return hours
 
 
 @router.get("/sources")
@@ -21,7 +25,7 @@ async def sources() -> APIResponse:
 
 
 @router.get("/overview")
-async def overview(hours: Period = Query(24)) -> APIResponse:
+async def overview(hours: int = Depends(valid_period)) -> APIResponse:
     try:
         return APIResponse.ok(await proxy.overview(hours))
     except Exception as exc:
@@ -29,7 +33,7 @@ async def overview(hours: Period = Query(24)) -> APIResponse:
 
 
 @router.get("/sites/{domain}")
-async def site_detail(domain: str, hours: Period = Query(24)) -> APIResponse:
+async def site_detail(domain: str, hours: int = Depends(valid_period)) -> APIResponse:
     if len(domain) > 253 or "/" in domain or not proxy.domain_name(domain):
         raise HTTPException(422, "Dominio inválido")
     try:
@@ -39,7 +43,7 @@ async def site_detail(domain: str, hours: Period = Query(24)) -> APIResponse:
 
 
 @router.get("/ips/multi-site")
-async def multi_site_ips(hours: Period = Query(24), page: int = Query(1, ge=1),
+async def multi_site_ips(hours: int = Depends(valid_period), page: int = Query(1, ge=1),
                          page_size: int = Query(25, ge=1, le=100)) -> APIResponse:
     try:
         return APIResponse.ok(await proxy.multi_site_ips(hours, page, page_size))

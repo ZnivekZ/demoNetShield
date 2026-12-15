@@ -6,6 +6,79 @@ export interface APIResponse<T = unknown> {
   error: string | null;
 }
 
+export interface ProxySource {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  agent_status: string;
+  location: string | null;
+  kind: string;
+  fields: Record<string, string>;
+  events_7d: number;
+  last_at: string | null;
+  status: 'receiving' | 'stale' | 'unparsed' | 'no_access_logs' | 'disconnected';
+}
+
+export interface ProxySite {
+  domain: string;
+  requests: number;
+  percent: number;
+  s2: number;
+  s3: number;
+  s4: number;
+  s5: number;
+  last_at: string | null;
+  raw_hosts: string[];
+  alerts_security: number;
+  alerts_warning: number;
+  alerts_error: number;
+}
+
+export interface ProxyOverview {
+  hours: number;
+  period_start: string;
+  period_end: string;
+  total_requests: number;
+  unidentified_requests: number;
+  sites: ProxySite[];
+  timeline: { at: string; requests: number; s4: number; s5: number }[];
+  sources: ProxySource[];
+  manager_error: string | null;
+  archives_error: string | null;
+  alerts_error: string | null;
+}
+
+export interface ProxySiteDetail {
+  domain: string;
+  found: boolean;
+  codes?: { code: string; count: number }[];
+  routes?: { path: string; count: number }[];
+  routes_partial?: boolean;
+  clients?: { ip: string; count: number }[];
+  proxies?: { agent_id: string; location: string; count: number }[];
+  recent?: { at: string; ip: string | null; status: string | null; path: string | null; agent_id: string | null }[];
+  alerts_recent?: { at: string; agent_id: string | null; rule_id: string; description: string; level: number | null; ip: string | null }[];
+  alerts_recent_partial?: boolean;
+}
+
+export interface ProxyMultiSiteIp {
+  ip: string;
+  requests: number;
+  s4: number;
+  s5: number;
+  domain_count: number;
+  failed_domain_count: number;
+  domains: { domain: string; requests: number; s4: number; s5: number }[];
+}
+
+export interface ProxyMultiSiteResult {
+  hours: number;
+  total: number;
+  page: number;
+  page_size: number;
+  items: ProxyMultiSiteIp[];
+}
+
 export interface ActivityIdentity {
   label: string;
   source: 'glpi_ip' | 'glpi_mac' | 'dhcp' | 'ip';

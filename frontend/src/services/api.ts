@@ -1,6 +1,9 @@
 import axios from 'axios';
 import type {
   APIResponse,
+  ProxyOverview,
+  ProxySiteDetail,
+  ProxyMultiSiteResult,
   ActivityParticipant,
   ActivityAccess,
   ActivityDirection,
@@ -613,6 +616,15 @@ export const wazuhApiExtended = {
       return notAvailableResponse<WazuhStatsSummary>('getStatsSummary');
     }
   },
+};
+
+export const proxiesApi = {
+  overview: (hours: number) =>
+    api.get<APIResponse<ProxyOverview>>('/proxies/overview', { params: { hours } }).then(r => r.data),
+  site: (domain: string, hours: number) =>
+    api.get<APIResponse<ProxySiteDetail>>(`/proxies/sites/${encodeURIComponent(domain)}`, { params: { hours } }).then(r => r.data),
+  multiSiteIps: (hours: number, page: number) =>
+    api.get<APIResponse<ProxyMultiSiteResult>>('/proxies/ips/multi-site', { params: { hours, page } }).then(r => r.data),
 };
 
 /* ── Helpers ────────────────────────────────────────────────────── */

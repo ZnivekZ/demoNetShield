@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Bot, CalendarDays, RefreshCw, Save, ShieldCheck, ShieldQuestion, SlidersHorizontal } from 'lucide-react';
 import { candidateApi } from '../../services/candidateApi';
 import type { CandidateRow, CandidateRule, CandidateRuleInput } from '../../services/candidateApi';
@@ -35,8 +35,10 @@ const simpleReason = (row: CandidateRow) => row.status === 'cumple_criterio'
 const reputationPath = (ip: string) => `/reputation?${new URLSearchParams({ ip })}`;
 
 export default function BlockCandidatesPage() {
+  const [searchParams] = useSearchParams();
+  const initialIp = searchParams.get('ip');
   const qc = useQueryClient();
-  const [viewMode, setViewMode] = useState<'simple' | 'detailed'>('simple');
+  const [viewMode, setViewMode] = useState<'simple' | 'detailed'>(initialIp ? 'detailed' : 'simple');
   const [tab, setTab] = useState<'daily' | 'rules' | 'config'>('daily');
   const [day, setDay] = useState(todayART);
   const [page, setPage] = useState(1);
@@ -48,8 +50,8 @@ export default function BlockCandidatesPage() {
   const [minLevelFilter, setMinLevelFilter] = useState('');
   const previousToday = useRef(todayART());
   const historyRef = useRef<HTMLDivElement>(null);
-  const [ip, setIp] = useState<string | null>(null);
-  const [ipSearch, setIpSearch] = useState('');
+  const [ip, setIp] = useState<string | null>(initialIp);
+  const [ipSearch, setIpSearch] = useState(initialIp || '');
   const [evaluationId, setEvaluationId] = useState<number | null>(null);
   const [promptInput, setPrompt] = useState<string | null>(null);
   const [pollSecondsInput, setPollSeconds] = useState<number | null>(null);

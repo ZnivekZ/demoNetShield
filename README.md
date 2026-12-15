@@ -49,6 +49,7 @@ NetShield Dashboard es una plataforma de monitoreo y gestión de seguridad de re
 | **Quick View** | `/security` | Vista de seguridad unificada: stat cards, tráfico en vivo, alertas, conexiones activas |
 | **Configuración de Seguridad** | `/security/config` | Blacklists, geo-block, DNS sinkhole, reglas de auto-bloqueo |
 | **Red & IPs** | `/network` | Tabla ARP, VLANs (CRUD + tráfico en vivo), etiquetas y grupos de IPs, búsqueda global |
+| **Proxies y sitios** | `/proxies` | Solicitudes y porcentaje por dominio, estados HTTP, fuentes Wazuh e IP observadas en varios sitios |
 | **Firewall** | `/firewall` | Bloqueo de IPs, reglas activas, historial de acciones |
 | **Sistema** | `/system` | Health unificado MikroTik + Wazuh, estado GeoLite2, CLI web integrada |
 | **Reportes** | `/reports` | Fuentes y prompt revisables, informe MITRE, editor TipTap, PDF, historial y preparación programada |
@@ -271,6 +272,7 @@ Las alertas reales y los datos de vulnerabilidades de Wazuh **no viven en la Ser
 | Índice | Contenido |
 |--------|-----------|
 | `wazuh-alerts-4.x-*` | Alertas de seguridad con `rule.level`, `agent.*`, `mitre.*` |
+| `wazuh-archives-*` | Access logs recibidos y decodificados, incluidos los que no generan alerta |
 | `wazuh-states-vulnerabilities-*` | CVEs detectados por vulnerability-detector |
 | `wazuh-statistics-*` | Estadísticas diarias del manager |
 
@@ -281,6 +283,28 @@ WAZUH_INDEXER_USER=admin
 WAZUH_INDEXER_PASSWORD=admin
 WAZUH_INDEXER_VERIFY_SSL=false
 ```
+
+### Proxies y sitios
+
+La pantalla `/proxies` consulta Archives para solicitudes y Alerts para alertas
+atribuibles a un dominio. Detecta fuentes de acceso de proxies por agente y
+archivo durante los últimos siete días; los agentes identificados como proxy
+sin logs recientes aparecen con cobertura pendiente. Para mostrar un sitio se
+necesitan dominio y estado HTTP decodificados. Reconoce, entre otros, los
+campos `data.http_host`/`data.vhost`, `data.http_status`/`data.status` y
+`data.srcip`/`data.client_ip`. En Apache debe verificarse que el formato del
+access log registre el virtual host; sin él, la fuente se muestra como no
+desglosable por dominio.
+
+El **% del total** divide las solicitudes del dominio por todas las
+solicitudes registradas en las fuentes detectadas dentro del mismo período,
+incluidas las que no tienen dominio. La sección de IP en varios sitios agrupa
+los accesos archivados aunque no hayan generado alertas. Las rutas visibles
+omiten parámetros de consulta. Si una petición atraviesa dos proxies
+monitoreados puede contarse dos veces; la vista presenta solicitudes
+registradas, no visitantes únicos ni concurrencia. La integración requiere
+contrastar los campos y las cifras con el Wazuh real antes de usarla en
+operación.
 
 ---
 

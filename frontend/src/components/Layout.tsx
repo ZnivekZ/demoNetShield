@@ -55,6 +55,7 @@ import { ConfirmModal } from './common/ConfirmModal';
 import { useBlockIP } from '../hooks/useSecurityActions';
 import { SettingsDrawer } from './common/SettingsDrawer';
 import { useAuthContext } from './auth/AuthContext';
+import GlobalActivityIndicator from './common/GlobalActivityIndicator';
 
 // ── Navigation structure ────────────────────────────────────────
 const navGroups = [
@@ -136,6 +137,7 @@ export default function Layout() {
 
   return (
     <div className="w-full min-h-screen">
+      <GlobalActivityIndicator />
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div

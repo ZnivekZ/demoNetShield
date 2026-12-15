@@ -33,6 +33,14 @@ async def sources() -> APIResponse:
         raise HTTPException(502, f"No se pudo consultar la cobertura de proxies: {exc}") from exc
 
 
+@router.get("/catalog")
+async def catalog() -> APIResponse:
+    try:
+        return APIResponse.ok(await proxy.site_catalog())
+    except Exception as exc:
+        raise HTTPException(502, f"No se pudo consultar el catálogo de sitios: {exc}") from exc
+
+
 @router.get("/overview")
 async def overview(minutes: int = Depends(valid_period)) -> APIResponse:
     try:

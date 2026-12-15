@@ -2,6 +2,7 @@ import axios from 'axios';
 import type {
   APIResponse,
   ProxyOverview,
+  ProxySiteCatalog,
   ProxySiteDetail,
   ProxyMultiSiteResult,
   ActivityParticipant,
@@ -137,12 +138,22 @@ import type {
   GroqUsageStatus,
   } from '../types';
 import { groupMitreTactics, tacticForRow } from './mitre';
+import { beginRequest, endRequest } from './requestActivity';
 
 export const api = axios.create({
   baseURL: '/api',
   headers: { 'Content-Type': 'application/json' },
   timeout: 30000,
 });
+
+const activeRequests = new WeakSet<object>();
+
+function finishRequest(config: object | undefined) {
+  if (config && activeRequests.has(config)) {
+    activeRequests.delete(config);
+    endRequest();
+  }
+}
 
 export const networkActivityApi = {
   participants: (params: { ip?: string; offset?: number; limit?: number }) =>
@@ -161,6 +172,8 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  activeRequests.add(config);
+  beginRequest();
   return config;
 });
 
@@ -170,6 +183,7 @@ api.interceptors.request.use((config) => {
 // `data: null` and crashing on `.map`/`.includes` over null/undefined.
 api.interceptors.response.use(
   (response) => {
+    finishRequest(response.config);
     const body = response.data as APIResponse<unknown> | undefined;
     if (
       body &&
@@ -184,6 +198,7 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
+    finishRequest(error.config);
     if (error.response?.status === 401) {
       localStorage.removeItem('netshield_token');
       localStorage.removeItem('netshield_user');
@@ -619,6 +634,8 @@ export const wazuhApiExtended = {
 };
 
 export const proxiesApi = {
+  catalog: () =>
+    api.get<APIResponse<ProxySiteCatalog>>('/proxies/catalog').then(r => r.data),
   overview: (minutes: number) =>
     api.get<APIResponse<ProxyOverview>>('/proxies/overview', { params: { minutes } }).then(r => r.data),
   site: (domain: string, minutes: number) =>

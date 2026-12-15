@@ -43,6 +43,7 @@ export interface ProxySiteByAgent {
   s4: number;
   s5: number;
   last_at: string | null;
+  in_period?: boolean;
 }
 
 export interface ProxyAgentSummary {
@@ -52,6 +53,17 @@ export interface ProxyAgentSummary {
   requests: number;
   sites_count: number;
   sites: ProxySiteByAgent[];
+}
+
+export interface ProxySiteCatalog {
+  proxies: {
+    agent_id: string;
+    agent_name: string;
+    kind: string;
+    domains: { domain: string; last_at: string | null }[];
+  }[];
+  manager_error: string | null;
+  archives_error: string | null;
 }
 
 export interface ProxyOverview {
@@ -89,7 +101,9 @@ export interface ProxyMultiSiteIp {
   s5: number;
   domain_count: number;
   failed_domain_count: number;
-  domains: { domain: string; requests: number; s4: number; s5: number }[];
+  proxies: { agent_id: string; agent_name: string; requests: number }[];
+  domains: { domain: string; requests: number; s4: number; s5: number;
+    proxies: { agent_id: string; agent_name: string; requests: number }[] }[];
 }
 
 export interface ProxyMultiSiteResult {

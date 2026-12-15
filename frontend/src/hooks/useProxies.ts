@@ -9,6 +9,16 @@ export function useProxyOverview(minutes: number) {
   });
 }
 
+export function useProxyCatalog(enabled: boolean) {
+  return useQuery({
+    queryKey: ['proxies', 'catalog'],
+    queryFn: async () => (await proxiesApi.catalog()).data,
+    enabled,
+    staleTime: 300_000,
+    refetchInterval: 300_000,
+  });
+}
+
 export function useProxySite(domain: string | null, minutes: number) {
   return useQuery({
     queryKey: ['proxies', 'site', domain, minutes],

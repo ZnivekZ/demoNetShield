@@ -33,7 +33,11 @@ FIELD_OPTIONS = {
     "upstream": ("upstream_status",),
 }
 _source_cache: tuple[datetime, dict[str, Any]] | None = None
+_historical_source_cache: tuple[datetime, dict[str, Any]] | None = None
 _source_lock = asyncio.Lock()
+_historical_source_lock = asyncio.Lock()
+_catalog_cache: tuple[datetime, dict[str, Any]] | None = None
+_catalog_lock = asyncio.Lock()
 _overview_cache: dict[int, tuple[datetime, dict[str, Any]]] = {}
 _overview_lock = asyncio.Lock()
 _ip_cache: dict[int, tuple[datetime, dict[str, Any]]] = {}
@@ -159,15 +163,18 @@ def statuses(bucket: dict[str, Any]) -> dict[str, int]:
     return {key: int((parts.get(key) or {}).get("doc_count") or 0) for key in ("s2", "s3", "s4", "s5")}
 
 
-async def discover_sources() -> dict[str, Any]:
-    global _source_cache
+async def discover_sources(*, all_history: bool = False) -> dict[str, Any]:
+    global _source_cache, _historical_source_cache
     now = datetime.now(timezone.utc)
-    if _source_cache and (now - _source_cache[0]).total_seconds() < 60:
-        return _source_cache[1]
-    async with _source_lock:
+    cache = _historical_source_cache if all_history else _source_cache
+    cache_seconds = 300 if all_history else 60
+    if cache and (now - cache[0]).total_seconds() < cache_seconds:
+        return cache[1]
+    async with (_historical_source_lock if all_history else _source_lock):
         now = datetime.now(timezone.utc)
-        if _source_cache and (now - _source_cache[0]).total_seconds() < 60:
-            return _source_cache[1]
+        cache = _historical_source_cache if all_history else _source_cache
+        if cache and (now - cache[0]).total_seconds() < cache_seconds:
+            return cache[1]
         agents: list[dict[str, Any]] = []
         manager_error = None
         try:
@@ -179,7 +186,9 @@ async def discover_sources() -> dict[str, Any]:
         sources: list[dict[str, Any]] = []
         after = None
         archives_error = None
-        discovery_bounds = window(7 * 24 * 60)
+        discovery_filters: list[dict[str, Any]] = [{"wildcard": {"location": "*access*"}}]
+        if not all_history:
+            discovery_filters.insert(0, {"range": {"timestamp": window(7 * 24 * 60)}})
         for _ in range(100):
             composite: dict[str, Any] = {"size": 500, "sources": [
                 {"agent_id": {"terms": {"field": "agent.id"}}},
@@ -190,13 +199,11 @@ async def discover_sources() -> dict[str, Any]:
             try:
                 raw = await index_search(ARCHIVES, {
                 "size": 0,
-                "query": {"bool": {"filter": [
-                    {"range": {"timestamp": discovery_bounds}},
-                    {"wildcard": {"location": "*access*"}},
-                ]}},
+                "query": {"bool": {"filter": discovery_filters}},
                 "aggs": {"sources": {"composite": composite, "aggs": {
                     "last": {"max": {"field": "timestamp"}},
                     "recent": {"filter": {"range": {"timestamp": {"gte": "now-15m"}}}},
+                    "week": {"filter": {"range": {"timestamp": {"gte": "now-7d"}}}},
                     "sample": {"top_hits": {"size": 1, "sort": [{"timestamp": "desc"}],
                                            "_source": ["agent", "location", "decoder.name", "data"]}},
                 }}},
@@ -227,7 +234,8 @@ async def discover_sources() -> dict[str, Any]:
                     "id": f"{agent_id}:{location}", "agent_id": agent_id,
                     "agent_name": agent_name, "agent_status": by_agent.get(agent_id, {}).get("status", "unknown"),
                     "location": location, "kind": source_kind(agent_name, location),
-                    "fields": fields, "events_7d": int(bucket.get("doc_count") or 0),
+                    "fields": fields, "events_7d": int(((bucket.get("week") or {}).get("doc_count")
+                                                         if all_history else bucket.get("doc_count")) or 0),
                     "last_at": (bucket.get("last") or {}).get("value_as_string"),
                     "status": "unparsed" if not ready else "receiving" if recent else "stale",
                 })
@@ -249,7 +257,10 @@ async def discover_sources() -> dict[str, Any]:
                                 "status": "no_access_logs" if agent.get("status") == "active" else "disconnected"})
         value = {"sources": sorted(sources, key=lambda row: (row["agent_name"], row["location"] or "")),
                  "manager_error": manager_error, "archives_error": archives_error}
-        _source_cache = (datetime.now(timezone.utc), value)
+        if all_history:
+            _historical_source_cache = (datetime.now(timezone.utc), value)
+        else:
+            _source_cache = (datetime.now(timezone.utc), value)
         return value
 
 
@@ -277,6 +288,61 @@ def proxy_inventory(sources: list[dict[str, Any]], totals: dict[str, int] | None
                                      "kind": source.get("kind") or "Proxy",
                                      "requests": totals.get(agent_id, 0), "sites": {}})
     return proxies
+
+
+async def site_catalog() -> dict[str, Any]:
+    """Domains seen anywhere in retained Wazuh archives, independent of the traffic period."""
+    global _catalog_cache
+    now = datetime.now(timezone.utc)
+    if _catalog_cache and (now - _catalog_cache[0]).total_seconds() < 300:
+        return _catalog_cache[1]
+    async with _catalog_lock:
+        now = datetime.now(timezone.utc)
+        if _catalog_cache and (now - _catalog_cache[0]).total_seconds() < 300:
+            return _catalog_cache[1]
+        inventory = await discover_sources(all_history=True)
+        proxies = proxy_inventory(inventory["sources"])
+        catalog_sources = [source for source in inventory["sources"]
+                           if source.get("location") and source.get("fields", {}).get("domain")]
+        for fields, rows in grouped(catalog_sources, ("domain",)):
+            after = None
+            for _ in range(100):
+                composite: dict[str, Any] = {"size": 500, "sources": [
+                    {"agent_id": {"terms": {"field": "agent.id"}}},
+                    {"domain": {"terms": {"field": fields["domain"]}}},
+                ]}
+                if after:
+                    composite["after"] = after
+                raw = await index_search(ARCHIVES, {"size": 0,
+                    "query": {"bool": {"filter": [source_filter(rows),
+                                                 {"exists": {"field": fields["domain"]}}]}},
+                    "aggs": {"domains": {"composite": composite,
+                        "aggs": {"last": {"max": {"field": "timestamp"}}}}}})
+                page = (raw.get("aggregations") or {}).get("domains") or {}
+                buckets = page.get("buckets") or []
+                for bucket in buckets:
+                    key = bucket.get("key") or {}
+                    agent_id = str(key.get("agent_id") or "")
+                    domain = domain_name(str(key.get("domain") or ""))
+                    if not domain or agent_id not in proxies:
+                        continue
+                    last = (bucket.get("last") or {}).get("value_as_string")
+                    entry = proxies[agent_id]["sites"].setdefault(domain, {"domain": domain, "last_at": None})
+                    if last and (not entry["last_at"] or last > entry["last_at"]):
+                        entry["last_at"] = last
+                if not buckets or not page.get("after_key"):
+                    break
+                after = page["after_key"]
+            else:
+                raise RuntimeError("Demasiados dominios históricos para completar el catálogo")
+        value = {"proxies": [
+            {"agent_id": item["agent_id"], "agent_name": item["agent_name"],
+             "kind": item["kind"], "domains": sorted(item["sites"].values(), key=lambda row: row["domain"])}
+            for item in sorted(proxies.values(), key=lambda row: (row["agent_name"], row["agent_id"]))
+        ], "manager_error": inventory.get("manager_error"),
+            "archives_error": inventory.get("archives_error")}
+        _catalog_cache = (datetime.now(timezone.utc), value)
+        return value
 
 
 async def overview(minutes: int = 5) -> dict[str, Any]:
@@ -591,12 +657,14 @@ async def multi_site_ips(minutes: int = 5, page: int = 1, page_size: int = 25) -
 async def _build_multi_site_ips(minutes: int) -> dict[str, Any]:
     inventory = await discover_sources()
     sources = usable(inventory["sources"])
+    agent_names = {source["agent_id"]: source["agent_name"] for source in inventory["sources"]}
     bounds = window(minutes)
     by_ip: dict[str, dict[str, Any]] = {}
     for fields, rows in grouped(sources, ("domain", "status", "status_kind", "ip")):
         after = None
         for _ in range(100):
             composite: dict[str, Any] = {"size": 500, "sources": [
+                {"agent_id": {"terms": {"field": "agent.id"}}},
                 {"ip": {"terms": {"field": fields["ip"]}}},
                 {"domain": {"terms": {"field": fields["domain"]}}},
             ]}
@@ -610,6 +678,7 @@ async def _build_multi_site_ips(minutes: int) -> dict[str, Any]:
             buckets = page.get("buckets") or []
             for bucket in buckets:
                 key = bucket.get("key") or {}
+                agent_id = str(key.get("agent_id") or "")
                 name = domain_name(str(key.get("domain") or ""))
                 ip = str(key.get("ip") or "")
                 if not name:
@@ -619,17 +688,23 @@ async def _build_multi_site_ips(minutes: int) -> dict[str, Any]:
                 except ValueError:
                     continue
                 entry = by_ip.setdefault(ip, {"ip": ip, "requests": 0, "s4": 0,
-                                              "s5": 0, "domains": {}})
+                                              "s5": 0, "domains": {}, "proxies": {}})
                 count = int(bucket.get("doc_count") or 0)
                 s = statuses(bucket)
                 entry["requests"] += count
                 entry["s4"] += s["s4"]
                 entry["s5"] += s["s5"]
+                proxy_row = entry["proxies"].setdefault(agent_id, {"agent_id": agent_id,
+                    "agent_name": agent_names.get(agent_id, agent_id), "requests": 0})
+                proxy_row["requests"] += count
                 domain = entry["domains"].setdefault(name, {"domain": name, "requests": 0,
-                                                              "s4": 0, "s5": 0})
+                                                              "s4": 0, "s5": 0, "proxies": {}})
                 domain["requests"] += count
                 domain["s4"] += s["s4"]
                 domain["s5"] += s["s5"]
+                domain_proxy = domain["proxies"].setdefault(agent_id, {"agent_id": agent_id,
+                    "agent_name": agent_names.get(agent_id, agent_id), "requests": 0})
+                domain_proxy["requests"] += count
             if not buckets or not page.get("after_key"):
                 break
             after = page["after_key"]
@@ -639,9 +714,14 @@ async def _build_multi_site_ips(minutes: int) -> dict[str, Any]:
     for item in by_ip.values():
         if len(item["domains"]) < 2:
             continue
-        domains = sorted(item["domains"].values(), key=lambda row: (-row["requests"], row["domain"]))
+        domains = sorted(({**domain, "proxies": sorted(domain["proxies"].values(),
+                           key=lambda row: (-row["requests"], row["agent_name"]))}
+                          for domain in item["domains"].values()),
+                         key=lambda row: (-row["requests"], row["domain"]))
         result.append({"ip": item["ip"], "requests": item["requests"],
                        "s4": item["s4"], "s5": item["s5"],
+                       "proxies": sorted(item["proxies"].values(),
+                                         key=lambda row: (-row["requests"], row["agent_name"])),
                        "domain_count": len(domains),
                        "failed_domain_count": sum(1 for row in domains if row["s4"]),
                        "domains": domains})

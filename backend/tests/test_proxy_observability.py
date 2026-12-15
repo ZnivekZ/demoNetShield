@@ -75,6 +75,8 @@ class ProxyRouterValidation(unittest.IsolatedAsyncioTestCase):
 class ProxyQueries(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         proxy._source_cache = None
+        proxy._historical_source_cache = None
+        proxy._catalog_cache = None
         proxy._overview_cache.clear()
         proxy._ip_cache.clear()
 
@@ -98,6 +100,35 @@ class ProxyQueries(unittest.IsolatedAsyncioTestCase):
             result = await proxy.discover_sources()
         self.assertEqual([row["status"] for row in result["sources"]], ["no_access_logs", "receiving"])
         self.assertEqual(result["sources"][1]["fields"]["domain"], "data.http_host")
+
+    async def test_catalog_includes_domains_without_traffic_in_selected_period(self):
+        inventory = {"sources": [source("010"), source("020")],
+                     "manager_error": None, "archives_error": None}
+        response = {"aggregations": {"domains": {"buckets": [
+            {"key": {"agent_id": "010", "domain": "old.example.org"},
+             "last": {"value_as_string": "2026-10-01T00:00:00Z"}},
+            {"key": {"agent_id": "020", "domain": "new.example.org"},
+             "last": {"value_as_string": "2026-12-01T00:00:00Z"}},
+        ]}}}
+        with patch.object(proxy, "discover_sources", new=AsyncMock(return_value=inventory)) as discovery, \
+             patch.object(proxy, "index_search", new=AsyncMock(return_value=response)) as search:
+            result = await proxy.site_catalog()
+        discovery.assert_awaited_once_with(all_history=True)
+        self.assertEqual([item["domains"][0]["domain"] for item in result["proxies"]],
+                         ["old.example.org", "new.example.org"])
+        self.assertFalse(any("range" in clause for clause in
+                             search.await_args.args[1]["query"]["bool"]["filter"]))
+
+    async def test_historical_source_discovery_has_no_time_filter(self):
+        manager = AsyncMock()
+        manager.get_agents.return_value = []
+        response = {"aggregations": {"sources": {"buckets": []}}}
+        with patch.object(proxy, "get_wazuh_service", return_value=manager), \
+             patch.object(proxy, "category_overrides", new=AsyncMock(return_value={})), \
+             patch.object(proxy, "index_search", new=AsyncMock(return_value=response)) as search:
+            await proxy.discover_sources(all_history=True)
+        self.assertEqual(search.await_args.args[1]["query"]["bool"]["filter"],
+                         [{"wildcard": {"location": "*access*"}}])
 
     async def test_overview_percentage_uses_all_access_records_including_unparsed(self):
         ready = source()
@@ -167,13 +198,13 @@ class ProxyQueries(unittest.IsolatedAsyncioTestCase):
                          [("one.org", 70), ("two.org", 30)])
 
     async def test_multi_site_ip_counts_distinct_domains_and_4xx_domains(self):
-        inventory = {"sources": [source()], "manager_error": None}
+        inventory = {"sources": [source("010"), source("020")], "manager_error": None}
         response = {"aggregations": {"pairs": {"buckets": [
-            {"key": {"ip": "198.51.100.1", "domain": "one.org"}, "doc_count": 10,
+            {"key": {"agent_id": "010", "ip": "198.51.100.1", "domain": "one.org"}, "doc_count": 10,
              "statuses": status_buckets(s2=8, s4=2)},
-            {"key": {"ip": "198.51.100.1", "domain": "two.org"}, "doc_count": 3,
+            {"key": {"agent_id": "020", "ip": "198.51.100.1", "domain": "two.org"}, "doc_count": 3,
              "statuses": status_buckets(s2=1, s4=2)},
-            {"key": {"ip": "198.51.100.2", "domain": "one.org"}, "doc_count": 8,
+            {"key": {"agent_id": "010", "ip": "198.51.100.2", "domain": "one.org"}, "doc_count": 8,
              "statuses": status_buckets(s2=8)},
         ], "after_key": None}}}
         with patch.object(proxy, "discover_sources", new=AsyncMock(return_value=inventory)), \
@@ -183,6 +214,8 @@ class ProxyQueries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["domain_count"], 2)
         self.assertEqual(result["items"][0]["failed_domain_count"], 2)
         self.assertEqual(result["items"][0]["requests"], 13)
+        self.assertEqual([item["agent_id"] for item in result["items"][0]["proxies"]], ["010", "020"])
+        self.assertEqual(result["items"][0]["domains"][1]["proxies"][0]["agent_name"], "npm020")
 
     async def test_site_detail_strips_query_strings_and_attributes_recent_alert(self):
         ready = source()

@@ -6,7 +6,7 @@ import { IpReputationView } from './IpReputationView';
 import { reputationWorkbenchApi } from '../../services/reputationWorkbenchApi';
 import type { ActionResult, EnrichmentResult, ProviderResult } from '../../services/reputationWorkbenchApi';
 import { candidateApi } from '../../services/candidateApi';
-import { api, blocklistApi } from '../../services/api';
+import { api, blocklistApi, reputationApi } from '../../services/api';
 import type { APIResponse } from '../../types';
 
 const labels: Record<string, string> = {
@@ -93,6 +93,8 @@ function ActionCard({ title, description, action, disabled = false }: {
 function UrlscanAction({ target }: { target: string }) {
   const [scanId, setScanId] = useState('');
   const [startedAt, setStartedAt] = useState(0);
+  const capabilities = useQuery({ queryKey: ['reputation-caps'], queryFn: reputationApi.capabilities });
+  const canScan = capabilities.data?.data?.urlscan === true;
   const mutation = useMutation({ mutationFn: () => reputationWorkbenchApi.urlscan(target),
     onSuccess: result => { if (result.status === 'ok') { setStartedAt(Date.now()); setScanId(String(result.data?.uuid || '')); } } });
   const scan = useQuery({ queryKey: ['urlscan-result', scanId],
@@ -101,7 +103,9 @@ function UrlscanAction({ target }: { target: string }) {
       || Date.now() - startedAt > 90000 ? false : 3000, retry: false });
   return <div className="rep-card space-y-2"><h3 className="font-semibold text-sm">Escanear en urlscan.io</h3>
     <p className="text-xs text-surface-400">Envía la URL para un escaneo no listado. El resultado puede contener capturas y redirecciones.</p>
-    <button type="button" className="btn btn-primary" disabled={mutation.isPending} onClick={() => { setScanId(''); mutation.mutate(); }}>Escanear</button>
+    <button type="button" className="btn btn-primary" disabled={!canScan || mutation.isPending} onClick={() => { setScanId(''); mutation.mutate(); }}>{capabilities.isPending ? 'Comprobando…' : canScan ? 'Escanear' : 'Sin API key'}</button>
+    {capabilities.isError && <p className="text-xs text-amber-300">No se pudo consultar la disponibilidad de urlscan.io.</p>}
+    {!capabilities.isPending && !capabilities.isError && !canScan && <p className="text-xs text-surface-400">La búsqueda pública funciona; enviar un escaneo requiere URLSCAN_API_KEY.</p>}
     {mutation.isError && <p role="alert" className="text-xs text-red-400">{mutation.error.message}</p>}
     {mutation.data?.status !== 'ok' && mutation.data?.error && <p className="text-xs text-amber-300">{mutation.data.error}</p>}
     {mutation.data?.data?.result && <a className="rep-link" href={String(mutation.data.data.result)} target="_blank" rel="noreferrer">Abrir resultado en urlscan.io</a>}
@@ -140,7 +144,7 @@ function IpContext({ ip }: { ip: string }) {
   const history = useQuery({ queryKey: ['reputation-candidate-history', ip], queryFn: () => candidateApi.history(ip), enabled: !!ip, retry: false });
   const blocklist = useQuery({ queryKey: ['reputation-blocklist'], queryFn: blocklistApi.list, retry: false });
   const local = useQuery({ queryKey: ['reputation-local-context', ip], queryFn: async () => {
-    const response = (await api.get<APIResponse<{ wazuh?: { alerts_count?: number }; crowdsec?: unknown }>>(`/crowdsec/context/ip/${encodeURIComponent(ip)}`)).data;
+    const response = (await api.get<APIResponse<{ wazuh?: { available?: boolean; alerts_count?: number | null }; crowdsec?: unknown }>>(`/crowdsec/context/ip/${encodeURIComponent(ip)}`)).data;
     if (!response.success) throw new Error(response.error || 'Contexto local no disponible');
     return response.data;
   }, retry: false });
@@ -154,7 +158,7 @@ function IpContext({ ip }: { ip: string }) {
     <section className="rep-card"><h2 className="font-semibold">Actividad local</h2>
       <p className="text-sm text-surface-300">{history.data ? `${history.data.days_seen} día(s) observado(s) en Candidatas` : history.isLoading ? 'Consultando Candidatas…' : 'Sin historial de Candidatas disponible.'}</p>
       <p className="text-sm text-surface-300">Lista de bloqueo: {blocklist.isLoading ? 'consultando…' : blocklist.isError ? 'no disponible' : listed ? 'IP activa' : 'sin entrada activa'}</p>
-      <p className="text-sm text-surface-300">Alertas Wazuh recientes: {local.isLoading ? 'consultando…' : local.isError ? 'no disponible' : local.data?.wazuh?.alerts_count ?? '—'}</p>
+      <p className="text-sm text-surface-300">Alertas Wazuh (7 días): {local.isLoading ? 'consultando…' : local.isError || local.data?.wazuh?.available === false ? 'no disponible' : local.data?.wazuh?.alerts_count ?? '—'}</p>
       <Link className="rep-link" to="/wazuh/candidates">Abrir Candidatas</Link></section>
     {!context.data?.note && <GlobalpingPanel target={ip} mode="ip" />}
   </div>;

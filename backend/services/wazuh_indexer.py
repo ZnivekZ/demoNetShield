@@ -383,6 +383,7 @@ class WazuhIndexerClient:
         level_min: int | None = None,
         agent_id: str | None = None,
         time_from: str | None = None,
+        src_ip: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Get recent security alerts from wazuh-alerts-4.x-* indices.
@@ -391,6 +392,7 @@ class WazuhIndexerClient:
             limit: max alerts to return (1-500).
             level_min: filter by rule.level >= level_min (1-15).
             agent_id: filter by agent.id (e.g. "001").
+            src_ip: filter by the source IP recorded in alert data.
             time_from: ISO 8601 timestamp (e.g. "now-24h", "2026-07-15T00:00:00Z").
                        Default: last 7 days to keep queries bounded.
 
@@ -407,6 +409,12 @@ class WazuhIndexerClient:
             must_clauses.append({"range": {"rule.level": {"gte": level_min}}})
         if agent_id is not None:
             must_clauses.append({"term": {"agent.id": agent_id}})
+        if src_ip is not None:
+            must_clauses.append({"bool": {"should": [
+                {"term": {"data.srcip": src_ip}},
+                {"term": {"data.src_ip": src_ip}},
+                {"term": {"src_ip": src_ip}},
+            ], "minimum_should_match": 1}})
         if time_from is None:
             time_from = "now-7d"
         must_clauses.append({"range": {"@timestamp": {"gte": time_from}}})

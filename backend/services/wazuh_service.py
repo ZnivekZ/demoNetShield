@@ -317,11 +317,12 @@ class WazuhService:
         offset: int = 0,
         agent_id: str | None = None,
         time_from: str | None = None,
+        src_ip: str | None = None,
     ) -> list[dict]:
         """
         Get recent alerts from Wazuh.
         Queries the Indexer (wazuh-alerts-4.x-*) with optional filters:
-        level_min, agent_id, time_from (ISO or 'now-7d' style).
+        level_min, agent_id, time_from (ISO or 'now-7d' style), src_ip.
         """
         # Prefer the Wazuh Indexer (OpenSearch :9200) — Server API has no /alerts
         from services.wazuh_indexer import get_indexer_client
@@ -330,7 +331,7 @@ class WazuhService:
             try:
                 raw_alerts = await indexer.get_alerts(
                     limit=limit, level_min=level_min,
-                    agent_id=agent_id, time_from=time_from,
+                    agent_id=agent_id, time_from=time_from, src_ip=src_ip,
                 )
                 # Indexer returns nested format (agent.name, rule.level).
                 # Flatten to match the rest of the dashboard's flat schema
@@ -341,6 +342,8 @@ class WazuhService:
                 raise
         else:
             # Fallback to Server API (will 404 on Wazuh 4.14.6 but kept for compat)
+            if src_ip:
+                raise RuntimeError("El filtro por IP requiere Wazuh Indexer")
             try:
                 params: dict[str, Any] = {
                     "limit": limit,

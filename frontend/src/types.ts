@@ -2320,6 +2320,7 @@ export interface IpReputation {
 export interface ReputationCapabilities {
   abuseipdb: boolean;
   virustotal: boolean;
+  urlscan: boolean;
   report: {
     available: boolean;
     reason: string | null;

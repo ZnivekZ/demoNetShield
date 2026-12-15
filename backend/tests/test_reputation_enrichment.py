@@ -1,6 +1,7 @@
 """Provider isolation, input validation and opt-in actions for Reputación."""
 
 import asyncio
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -46,6 +47,7 @@ class ReputationEnrichmentTests(unittest.TestCase):
         def handler(request):
             called.append((request.method, request.url.host, request.url.path))
             if request.url.host == "safebrowsing.googleapis.com":
+                self.assertEqual(request.url.params.get("alt"), "json")
                 return httpx.Response(200, json={"threats": [{"threatType": "SOCIAL_ENGINEERING"}]})
             if request.url.host == "checkurl.phishtank.com":
                 return httpx.Response(503, json={"error": "temporary"})
@@ -111,6 +113,47 @@ class ReputationEnrichmentTests(unittest.TestCase):
         result = self._with_transport(handler, lambda: enrichment.globalping_start("8.8.8.8", "ping", ["Argentina"]))
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["data"]["id"], "abc12345")
+
+    def test_globalping_http_splits_url_into_api_fields(self):
+        def handler(request):
+            payload = json.loads(request.content)
+            self.assertEqual(payload["target"], "example.org")
+            self.assertEqual(payload["type"], "http")
+            self.assertEqual(payload["measurementOptions"], {
+                "protocol": "HTTPS", "request": {"method": "GET", "path": "/path", "query": "a=1"}
+            })
+            return httpx.Response(202, json={"id": "abc12345", "status": "in-progress"})
+
+        result = self._with_transport(handler, lambda: enrichment.globalping_start(
+            "https://example.org/path?a=1", "http", ["Argentina"]))
+        self.assertEqual(result["status"], "ok")
+
+    def test_insufficient_ipqualityscore_credits_are_rate_limited(self):
+        def handler(request):
+            self.assertEqual(request.url.host, "www.ipqualityscore.com")
+            return httpx.Response(200, json={
+                "success": False, "message": "You have insufficient credits to make this query."
+            })
+
+        result = self._with_transport(handler, lambda: self._ipqualityscore_request())
+        self.assertEqual(result["status"], "rate_limited")
+
+    async def _ipqualityscore_request(self):
+        async with httpx.AsyncClient() as client:
+            return await enrichment._request(client, "GET", "https://www.ipqualityscore.com/test")
+
+    def test_phishtank_anonymous_rejection_is_not_called_bad_credentials(self):
+        def handler(request):
+            self.assertEqual(request.headers["User-Agent"], "phishtank/netshield-facultad")
+            return httpx.Response(403)
+
+        async def action():
+            async with httpx.AsyncClient() as client:
+                return await enrichment._phishtank(client, "https://example.org/", "")
+
+        result = self._with_transport(handler, action)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("consulta anónima", result["error"])
 
 
 if __name__ == "__main__":

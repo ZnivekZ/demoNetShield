@@ -306,7 +306,7 @@ async def get_ip_context(
         # Real mode: query all three systems in parallel
         import asyncio
         cs_task = crowdsec.get_ip_context_crowdsec(ip)
-        mt_arp_task = mikrotik.get_arp()
+        mt_arp_task = mikrotik.get_arp_table(ip=ip)
         mt_bl_task = mikrotik.get_address_list("Blacklist_Automatica")
         wz_alerts_task = wazuh.get_alerts(limit=20, src_ip=ip)
 
@@ -323,7 +323,8 @@ async def get_ip_context(
             e.get("address") == ip for e in (mt_bl or [])
         ) if not isinstance(mt_bl, Exception) else False
 
-        wazuh_alerts = [a for a in (wz_alerts or [])] if not isinstance(wz_alerts, Exception) else []
+        wazuh_available = isinstance(wz_alerts, list)
+        wazuh_alerts = wz_alerts if wazuh_available else []
 
         return APIResponse.ok({
             "ip": ip,
@@ -335,9 +336,10 @@ async def get_ip_context(
                 "firewall_rules": [],
             },
             "wazuh": {
-                "alerts_count": len(wazuh_alerts),
+                "available": wazuh_available,
+                "alerts_count": len(wazuh_alerts) if wazuh_available else None,
                 "last_alert": wazuh_alerts[0] if wazuh_alerts else None,
-                "agents_affected": list({a.get("agent_name") for a in wazuh_alerts}),
+                "agents_affected": list({a.get("agent_name") for a in wazuh_alerts if a.get("agent_name")}),
             },
         })
     except Exception as e:

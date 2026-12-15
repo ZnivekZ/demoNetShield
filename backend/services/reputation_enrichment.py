@@ -68,7 +68,12 @@ async def _request(client: httpx.AsyncClient, method: str, url: str, *, params=N
         if isinstance(payload, dict) and payload.get("Error") == "Not found":
             return _source("no_data")
         if isinstance(payload, dict) and payload.get("success") is False:
-            return _source("error", error=str(payload.get("message") or "Consulta rechazada")[:160])
+            message = str(payload.get("message") or "Consulta rechazada")[:160]
+            if any(marker in message.lower() for marker in (
+                "insufficient credits", "credits exhausted", "quota exceeded", "rate limit exceeded"
+            )):
+                return _source("rate_limited", error=message)
+            return _source("error", error=message)
         if isinstance(payload, dict) and payload.get("query_status") in {"no_result", "no_results", "invalid_search_term"}:
             return _source("no_data")
         return _source("ok", payload)
@@ -155,6 +160,15 @@ async def _threatfox(client: httpx.AsyncClient, term: str, key: str) -> dict:
     return _record(result, ("query_status", "data"))
 
 
+async def _phishtank(client: httpx.AsyncClient, url: str, key: str) -> dict:
+    result = await _request(client, "POST", "https://checkurl.phishtank.com/checkurl/",
+                            headers={"User-Agent": "phishtank/netshield-facultad"},
+                            data={"url": url, "format": "json", **({"app_key": key} if key else {})})
+    if not key and result["error"] == "Credencial inválida o acceso denegado":
+        result["error"] = "PhishTank rechazó la consulta anónima desde este servidor"
+    return result
+
+
 async def ip_context(raw: str) -> dict:
     ip = str(ipaddress.ip_address(raw.strip()))
     if not ipaddress.ip_address(ip).is_global:
@@ -195,10 +209,9 @@ async def web_lookup(raw: str) -> dict:
     async with httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS) as client:
         calls = {
             "safebrowsing": _request(client, "GET", "https://safebrowsing.googleapis.com/v5/urls:search",
-                params={"key": cfg.safebrowsing_api_key, "urls": url})
+                params={"key": cfg.safebrowsing_api_key, "urls": url, "alt": "json"})
                 if cfg.safebrowsing_api_key else asyncio.sleep(0, result=_unconfigured("SAFEBROWSING_API_KEY")),
-            "phishtank": _request(client, "POST", "https://checkurl.phishtank.com/checkurl/",
-                data={"url": url, "format": "json", **({"app_key": cfg.phishtank_app_key} if cfg.phishtank_app_key else {})}),
+            "phishtank": _phishtank(client, url, cfg.phishtank_app_key),
             "urlhaus": _request(client, "POST", "https://urlhaus-api.abuse.ch/v1/url/",
                 headers={"Auth-Key": cfg.urlhaus_auth_key}, data={"url": url})
                 if cfg.urlhaus_auth_key else asyncio.sleep(0, result=_unconfigured("URLHAUS_AUTH_KEY")),
@@ -311,8 +324,16 @@ async def observatory_scan(raw: str) -> dict:
 async def globalping_start(target: str, kind: str, locations: list[str]) -> dict:
     if kind not in {"ping", "traceroute", "mtr", "dns", "http"}:
         raise ValueError("Tipo de medición no válido")
+    measurement_options = None
     if kind == "http":
-        target, _ = normalize_web(target)
+        url, target = normalize_web(target)
+        parsed = urlsplit(url)
+        request = {"method": "GET", "path": parsed.path or "/"}
+        if parsed.query:
+            request["query"] = parsed.query
+        measurement_options = {"protocol": parsed.scheme.upper(), "request": request}
+        if parsed.port:
+            measurement_options["port"] = parsed.port
     elif kind == "dns":
         _, target = normalize_mail(target)
     else:
@@ -330,6 +351,8 @@ async def globalping_start(target: str, kind: str, locations: list[str]) -> dict
     headers = {"Authorization": f"Bearer {cfg.globalping_api_token}"} if cfg.globalping_api_token else None
     payload = {"type": kind, "target": target, "limit": len(locations) or 1,
                "locations": [{"magic": item} for item in locations]}
+    if measurement_options:
+        payload["measurementOptions"] = measurement_options
     # Globalping accepts location strings as `magic` selectors.
     async with httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS) as client:
         return _record(await _request(client, "POST", "https://api.globalping.io/v1/measurements",

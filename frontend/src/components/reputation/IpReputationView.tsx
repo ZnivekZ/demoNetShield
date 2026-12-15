@@ -20,7 +20,7 @@ import type { IpReputation, ReputationSource } from '../../types';
 const VERDICT_META = {
   malicious: { label: 'Maliciosa', cls: 'is-bad', icon: ShieldX },
   suspicious: { label: 'Sospechosa', cls: 'is-warn', icon: ShieldAlert },
-  clean: { label: 'Sin reportes', cls: 'is-ok', icon: CheckCircle2 },
+  clean: { label: 'Riesgo bajo según fuentes', cls: 'is-ok', icon: CheckCircle2 },
   unknown: { label: 'Sin datos', cls: 'is-unknown', icon: ShieldQuestion },
 } as const;
 
@@ -82,7 +82,7 @@ function IpReputationContent({ initialIp, onLookup }: { initialIp: string; onLoo
   const [incidentAt, setIncidentAt] = useState('');
   const [reportMsg, setReportMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const { data: caps } = useQuery({
+  const { data: caps, isPending: capsPending, isError: capsError } = useQuery({
     queryKey: ['reputation-caps'],
     queryFn: () => reputationApi.capabilities(),
   });
@@ -254,14 +254,14 @@ function IpReputationContent({ initialIp, onLookup }: { initialIp: string; onLoo
         <div className="rep-card__head">
           <h2><Flag size={14} /> Reportar IP como maliciosa</h2>
           <span className={`rep-badge ${report?.available ? 'is-on' : ''}`}>
-            {report?.available ? 'Disponible' : 'Falta API key'}
+            {capsPending ? 'Comprobando…' : capsError ? 'No disponible' : report?.available ? 'Disponible' : 'Falta API key'}
           </span>
         </div>
 
-        {!report?.available && (
+        {!capsPending && !report?.available && (
           <p className="rep-muted" style={{ marginBottom: '.75rem' }}>
             <Info size={13} />{' '}
-            {report?.reason ?? 'Falta ABUSEIPDB_API_KEY en el .env.'}
+            {capsError ? 'No se pudo consultar la disponibilidad del reporte.' : report?.reason ?? 'Falta ABUSEIPDB_API_KEY en el .env.'}
           </p>
         )}
 

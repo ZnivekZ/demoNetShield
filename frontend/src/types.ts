@@ -34,13 +34,34 @@ export interface ProxySite {
   alerts_error: number;
 }
 
+export interface ProxySiteByAgent {
+  domain: string;
+  requests: number;
+  percent: number;
+  s2: number;
+  s3: number;
+  s4: number;
+  s5: number;
+  last_at: string | null;
+}
+
+export interface ProxyAgentSummary {
+  agent_id: string;
+  agent_name: string;
+  kind: string;
+  requests: number;
+  sites_count: number;
+  sites: ProxySiteByAgent[];
+}
+
 export interface ProxyOverview {
-  hours: number;
+  minutes: number;
   period_start: string;
   period_end: string;
   total_requests: number;
   unidentified_requests: number;
   sites: ProxySite[];
+  proxies: ProxyAgentSummary[];
   timeline: { at: string; requests: number; s4: number; s5: number }[];
   sources: ProxySource[];
   manager_error: string | null;
@@ -72,7 +93,7 @@ export interface ProxyMultiSiteIp {
 }
 
 export interface ProxyMultiSiteResult {
-  hours: number;
+  minutes: number;
   total: number;
   page: number;
   page_size: number;

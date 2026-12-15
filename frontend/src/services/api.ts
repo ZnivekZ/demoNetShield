@@ -619,12 +619,12 @@ export const wazuhApiExtended = {
 };
 
 export const proxiesApi = {
-  overview: (hours: number) =>
-    api.get<APIResponse<ProxyOverview>>('/proxies/overview', { params: { hours } }).then(r => r.data),
-  site: (domain: string, hours: number) =>
-    api.get<APIResponse<ProxySiteDetail>>(`/proxies/sites/${encodeURIComponent(domain)}`, { params: { hours } }).then(r => r.data),
-  multiSiteIps: (hours: number, page: number) =>
-    api.get<APIResponse<ProxyMultiSiteResult>>('/proxies/ips/multi-site', { params: { hours, page } }).then(r => r.data),
+  overview: (minutes: number) =>
+    api.get<APIResponse<ProxyOverview>>('/proxies/overview', { params: { minutes } }).then(r => r.data),
+  site: (domain: string, minutes: number) =>
+    api.get<APIResponse<ProxySiteDetail>>(`/proxies/sites/${encodeURIComponent(domain)}`, { params: { minutes } }).then(r => r.data),
+  multiSiteIps: (minutes: number, page: number) =>
+    api.get<APIResponse<ProxyMultiSiteResult>>('/proxies/ips/multi-site', { params: { minutes, page } }).then(r => r.data),
 };
 
 /* ── Helpers ────────────────────────────────────────────────────── */

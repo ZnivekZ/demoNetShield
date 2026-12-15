@@ -1,27 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
 import { proxiesApi } from '../services/api';
 
-export function useProxyOverview(hours: number) {
+export function useProxyOverview(minutes: number) {
   return useQuery({
-    queryKey: ['proxies', 'overview', hours],
-    queryFn: async () => (await proxiesApi.overview(hours)).data,
+    queryKey: ['proxies', 'overview', minutes],
+    queryFn: async () => (await proxiesApi.overview(minutes)).data,
     refetchInterval: 60_000,
   });
 }
 
-export function useProxySite(domain: string | null, hours: number) {
+export function useProxySite(domain: string | null, minutes: number) {
   return useQuery({
-    queryKey: ['proxies', 'site', domain, hours],
-    queryFn: async () => (await proxiesApi.site(domain as string, hours)).data,
+    queryKey: ['proxies', 'site', domain, minutes],
+    queryFn: async () => (await proxiesApi.site(domain as string, minutes)).data,
     enabled: !!domain,
     refetchInterval: 60_000,
   });
 }
 
-export function useProxyMultiSiteIps(hours: number, page: number, enabled: boolean) {
+export function useProxyMultiSiteIps(minutes: number, page: number, enabled: boolean) {
   return useQuery({
-    queryKey: ['proxies', 'multi-site-ips', hours, page],
-    queryFn: async () => (await proxiesApi.multiSiteIps(hours, page)).data,
+    queryKey: ['proxies', 'multi-site-ips', minutes, page],
+    queryFn: async () => (await proxiesApi.multiSiteIps(minutes, page)).data,
     enabled,
     refetchInterval: 60_000,
   });

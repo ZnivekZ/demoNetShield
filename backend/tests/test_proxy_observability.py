@@ -57,12 +57,18 @@ class ProxyRouterValidation(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(path=path), patch.object(
                     proxy_router.proxy, service_name, new=AsyncMock(return_value={})
                 ) as service:
-                    for hours in (1, 6, 24, 168):
-                        response = await client.get(path, params={"hours": hours})
+                    for minutes in (5, 10, 15, 30, 60, 120, 360, 1440, 10080, 37):
+                        response = await client.get(path, params={"minutes": minutes})
                         self.assertEqual(response.status_code, 200, response.text)
-                        self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], hours)
+                        self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], minutes)
                     self.assertEqual((await client.get(path)).status_code, 200)
-                    self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], 24)
+                    self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], 5)
+                    for hours in (1, 6, 24, 168):
+                        self.assertEqual((await client.get(path, params={"hours": hours})).status_code, 200)
+                        self.assertEqual(service.await_args.args[1 if service_name == "site_detail" else 0], hours * 60)
+                    self.assertEqual((await client.get(path, params={"minutes": 4})).status_code, 422)
+                    self.assertEqual((await client.get(path, params={"minutes": 10081})).status_code, 422)
+                    self.assertEqual((await client.get(path, params={"minutes": 5, "hours": 1})).status_code, 422)
                     self.assertEqual((await client.get(path, params={"hours": 12})).status_code, 422)
 
 
@@ -106,22 +112,59 @@ class ProxyQueries(unittest.IsolatedAsyncioTestCase):
             if "timeline" in body["aggs"] and body.get("track_total_hits"):
                 self.assertEqual(len(body["query"]["bool"]["filter"][1]["bool"]["should"]), 2)
                 return {"hits": {"total": {"value": 12}},
-                        "aggregations": {"timeline": {"buckets": [{"key_as_string": "2026-12-15T10:00:00Z", "doc_count": 12}]}}}
+                        "aggregations": {"agents": {"buckets": [
+                            {"key": "010", "doc_count": 6}, {"key": "020", "doc_count": 6}]},
+                            "timeline": {"buckets": [{"key_as_string": "2026-12-15T10:00:00Z", "doc_count": 12}]}}}
             if "timeline" in body["aggs"]:
                 return {"aggregations": {"timeline": {"buckets": [{"key_as_string": "2026-12-15T10:00:00Z",
                     "doc_count": 6, "statuses": status_buckets(s2=4, s4=2)}]}}}
-            return {"aggregations": {"sites": {"buckets": [{"key": {"domain": "example.org"},
+            return {"aggregations": {"sites": {"buckets": [{"key": {"agent_id": "010", "domain": "example.org"},
                 "doc_count": 6, "statuses": status_buckets(s2=4, s4=2),
                 "last": {"value_as_string": "2026-12-15T10:00:00Z"}}], "after_key": None}}}
 
         with patch.object(proxy, "discover_sources", new=AsyncMock(return_value=inventory)), \
              patch.object(proxy, "index_search", side_effect=search):
-            result = await proxy.overview(24)
+            result = await proxy.overview(5)
         self.assertEqual(result["total_requests"], 12)
         self.assertEqual(result["unidentified_requests"], 6)
         self.assertEqual(result["sites"][0]["percent"], 50)
+        self.assertEqual(result["proxies"][0]["sites_count"], 1)
+        self.assertEqual(result["proxies"][0]["sites"][0]["percent"], 100)
+        self.assertEqual(result["proxies"][1]["sites_count"], 0)
+        self.assertEqual(result["proxies"][1]["requests"], 6)
         self.assertEqual(result["sites"][0]["alerts_security"], 1)
         self.assertEqual(result["timeline"][0]["s4"], 2)
+
+    async def test_overview_keeps_unique_global_sites_and_separate_proxy_sites(self):
+        inventory = {"sources": [source("010"), source("020")], "manager_error": None}
+        buckets = [
+            ("010", "one.org", 7), ("010", "two.org", 3), ("020", "one.org", 5),
+        ]
+
+        async def search(index, body):
+            if index == proxy.ALERTS:
+                return {"aggregations": {"domains": {"buckets": []}}}
+            if body.get("track_total_hits"):
+                return {"hits": {"total": {"value": 15}}, "aggregations": {
+                    "agents": {"buckets": [{"key": "010", "doc_count": 10},
+                                            {"key": "020", "doc_count": 5}]},
+                    "timeline": {"buckets": []}}}
+            if "timeline" in body["aggs"]:
+                return {"aggregations": {"timeline": {"buckets": []}}}
+            return {"aggregations": {"sites": {"buckets": [
+                {"key": {"agent_id": agent, "domain": domain}, "doc_count": count,
+                 "statuses": status_buckets(s2=count), "last": {"value_as_string": None}}
+                for agent, domain, count in buckets]}}}
+
+        with patch.object(proxy, "discover_sources", new=AsyncMock(return_value=inventory)), \
+             patch.object(proxy, "index_search", side_effect=search):
+            result = await proxy.overview(10)
+        self.assertEqual([(site["domain"], site["requests"], site["percent"])
+                          for site in result["sites"]], [("one.org", 12, 80), ("two.org", 3, 20)])
+        self.assertEqual([(item["agent_id"], item["sites_count"], item["requests"])
+                          for item in result["proxies"]], [("010", 2, 10), ("020", 1, 5)])
+        self.assertEqual([(site["domain"], site["percent"]) for site in result["proxies"][0]["sites"]],
+                         [("one.org", 70), ("two.org", 30)])
 
     async def test_multi_site_ip_counts_distinct_domains_and_4xx_domains(self):
         inventory = {"sources": [source()], "manager_error": None}

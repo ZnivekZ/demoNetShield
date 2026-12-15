@@ -108,9 +108,9 @@ def detect_fields(sample: dict[str, Any]) -> dict[str, str]:
     return result
 
 
-def window(hours: int) -> dict[str, str]:
+def window(minutes: int) -> dict[str, str]:
     end = datetime.now(timezone.utc)
-    return {"gte": (end - timedelta(hours=hours)).isoformat(), "lt": end.isoformat()}
+    return {"gte": (end - timedelta(minutes=minutes)).isoformat(), "lt": end.isoformat()}
 
 
 def alert_time_filter(bounds: dict[str, str]) -> dict[str, Any]:
@@ -179,7 +179,7 @@ async def discover_sources() -> dict[str, Any]:
         sources: list[dict[str, Any]] = []
         after = None
         archives_error = None
-        discovery_bounds = window(24 * 7)
+        discovery_bounds = window(7 * 24 * 60)
         for _ in range(100):
             composite: dict[str, Any] = {"size": 500, "sources": [
                 {"agent_id": {"terms": {"field": "agent.id"}}},
@@ -268,35 +268,54 @@ def grouped(sources: list[dict[str, Any]], roles: tuple[str, ...]) -> list[tuple
     return [(dict(zip(roles, key)), rows) for key, rows in result.items()]
 
 
-async def overview(hours: int = 24) -> dict[str, Any]:
-    cached = _overview_cache.get(hours)
+def proxy_inventory(sources: list[dict[str, Any]], totals: dict[str, int] | None = None) -> dict[str, dict[str, Any]]:
+    totals = totals or {}
+    proxies: dict[str, dict[str, Any]] = {}
+    for source in sources:
+        agent_id = source["agent_id"]
+        proxies.setdefault(agent_id, {"agent_id": agent_id, "agent_name": source["agent_name"],
+                                     "kind": source.get("kind") or "Proxy",
+                                     "requests": totals.get(agent_id, 0), "sites": {}})
+    return proxies
+
+
+async def overview(minutes: int = 5) -> dict[str, Any]:
+    cached = _overview_cache.get(minutes)
     if cached and (datetime.now(timezone.utc) - cached[0]).total_seconds() < 30:
         return cached[1]
     async with _overview_lock:
-        cached = _overview_cache.get(hours)
+        cached = _overview_cache.get(minutes)
         if cached and (datetime.now(timezone.utc) - cached[0]).total_seconds() < 30:
             return cached[1]
-        result = await _build_overview(hours)
-        _overview_cache[hours] = (datetime.now(timezone.utc), result)
+        result = await _build_overview(minutes)
+        _overview_cache[minutes] = (datetime.now(timezone.utc), result)
         return result
 
 
-async def _build_overview(hours: int) -> dict[str, Any]:
+async def _build_overview(minutes: int) -> dict[str, Any]:
     inventory = await discover_sources()
     sources = usable(inventory["sources"])
     observed_sources = [s for s in inventory["sources"] if s.get("location")]
-    bounds = window(hours)
+    bounds = window(minutes)
     if not observed_sources:
-        return {"hours": hours, "period_start": bounds["gte"], "period_end": bounds["lt"],
+        empty_proxies = proxy_inventory(inventory["sources"])
+        return {"minutes": minutes, "period_start": bounds["gte"], "period_end": bounds["lt"],
                 "total_requests": 0, "unidentified_requests": 0,
-                "sites": [], "timeline": [], "sources": inventory["sources"],
+                "sites": [], "proxies": [{**item, "sites": [], "sites_count": 0}
+                                          for item in empty_proxies.values()],
+                "timeline": [], "sources": inventory["sources"],
                 "manager_error": inventory["manager_error"],
                 "archives_error": inventory.get("archives_error"), "alerts_error": None}
+    interval = "1m" if minutes <= 360 else "1h"
     global_raw = await index_search(ARCHIVES, {"size": 0, "track_total_hits": True,
         "query": filters(observed_sources, bounds),
         "aggs": {"timeline": {"date_histogram": {"field": "timestamp",
-            "fixed_interval": "1m" if hours <= 6 else "1h", "min_doc_count": 1}}}})
+            "fixed_interval": interval, "min_doc_count": 1}},
+            "agents": {"terms": {"field": "agent.id", "size": 2000}}}})
     total = int(((global_raw.get("hits") or {}).get("total") or {}).get("value") or 0)
+    proxy_totals = {str(bucket["key"]): int(bucket["doc_count"])
+                    for bucket in ((global_raw.get("aggregations") or {}).get("agents") or {}).get("buckets", [])}
+    proxies = proxy_inventory(inventory["sources"], proxy_totals)
     timeline = {str(b.get("key_as_string")): {"at": b.get("key_as_string"),
                  "requests": int(b.get("doc_count") or 0), "s4": 0, "s5": 0}
                 for b in ((global_raw.get("aggregations") or {}).get("timeline") or {}).get("buckets", [])}
@@ -304,7 +323,7 @@ async def _build_overview(hours: int) -> dict[str, Any]:
         status_raw = await index_search(ARCHIVES, {"size": 0,
             "query": filters(rows, bounds),
             "aggs": {"timeline": {"date_histogram": {"field": "timestamp",
-                "fixed_interval": "1m" if hours <= 6 else "1h", "min_doc_count": 1},
+                "fixed_interval": interval, "min_doc_count": 1},
                 "aggs": {"statuses": status_aggs(fields["status"], fields["status_kind"])}}}})
         for bucket in ((status_raw.get("aggregations") or {}).get("timeline") or {}).get("buckets", []):
             key = str(bucket.get("key_as_string"))
@@ -319,6 +338,7 @@ async def _build_overview(hours: int) -> dict[str, Any]:
         after = None
         for _ in range(100):
             composite: dict[str, Any] = {"size": 500, "sources": [
+                {"agent_id": {"terms": {"field": "agent.id"}}},
                 {"domain": {"terms": {"field": fields["domain"]}}},
             ]}
             if after:
@@ -332,9 +352,11 @@ async def _build_overview(hours: int) -> dict[str, Any]:
             page = (raw.get("aggregations") or {}).get("sites") or {}
             buckets = page.get("buckets") or []
             for bucket in buckets:
-                name = domain_name(str((bucket.get("key") or {}).get("domain") or ""))
+                key = bucket.get("key") or {}
+                name = domain_name(str(key.get("domain") or ""))
                 if not name:
                     continue
+                agent_id = str(key.get("agent_id") or "")
                 count = int(bucket.get("doc_count") or 0)
                 identified += count
                 site = sites.setdefault(name, {"domain": name, "requests": 0,
@@ -350,6 +372,16 @@ async def _build_overview(hours: int) -> dict[str, Any]:
                 last = (bucket.get("last") or {}).get("value_as_string")
                 if last and (not site["last_at"] or last > site["last_at"]):
                     site["last_at"] = last
+                if agent_id in proxies:
+                    by_proxy = proxies[agent_id]["sites"].setdefault(name, {
+                        "domain": name, "requests": 0, "s2": 0, "s3": 0,
+                        "s4": 0, "s5": 0, "last_at": None,
+                    })
+                    by_proxy["requests"] += count
+                    for code, amount in statuses(bucket).items():
+                        by_proxy[code] += amount
+                    if last and (not by_proxy["last_at"] or last > by_proxy["last_at"]):
+                        by_proxy["last_at"] = last
             if not buckets or not page.get("after_key"):
                 break
             after = page["after_key"]
@@ -366,9 +398,17 @@ async def _build_overview(hours: int) -> dict[str, Any]:
     ordered = sorted(sites.values(), key=lambda row: (-row["requests"], row["domain"]))
     for site in ordered:
         site["percent"] = round(100 * site["requests"] / total, 2) if total else 0.0
-    return {"hours": hours, "period_start": bounds["gte"], "period_end": bounds["lt"],
+    ordered_proxies = []
+    for item in proxies.values():
+        proxy_sites = sorted(item["sites"].values(), key=lambda row: (-row["requests"], row["domain"]))
+        for site in proxy_sites:
+            site["percent"] = round(100 * site["requests"] / item["requests"], 2) if item["requests"] else 0.0
+        ordered_proxies.append({**item, "sites": proxy_sites, "sites_count": len(proxy_sites)})
+    ordered_proxies.sort(key=lambda row: (-row["requests"], row["agent_name"], row["agent_id"]))
+    return {"minutes": minutes, "period_start": bounds["gte"], "period_end": bounds["lt"],
             "total_requests": total,
             "unidentified_requests": max(0, total - identified), "sites": ordered,
+            "proxies": ordered_proxies,
             "timeline": list(timeline.values()),
             "sources": inventory["sources"], "manager_error": inventory["manager_error"],
             "archives_error": inventory.get("archives_error"),
@@ -420,14 +460,14 @@ async def _alert_summary(sources: list[dict[str, Any]], bounds: dict[str, str]) 
     return result
 
 
-async def site_detail(domain: str, hours: int = 24) -> dict[str, Any]:
-    summary = await overview(hours)
+async def site_detail(domain: str, minutes: int = 5) -> dict[str, Any]:
+    summary = await overview(minutes)
     site = next((s for s in summary["sites"] if s["domain"] == domain_name(domain)), None)
     if site is None:
         return {"domain": domain, "found": False}
     sources = usable(summary["sources"])
     bounds = ({"gte": summary["period_start"], "lt": summary["period_end"]}
-              if summary.get("period_start") and summary.get("period_end") else window(hours))
+              if summary.get("period_start") and summary.get("period_end") else window(minutes))
     codes: dict[str, int] = defaultdict(int)
     routes: dict[str, int] = defaultdict(int)
     clients: dict[str, int] = defaultdict(int)
@@ -531,27 +571,27 @@ async def site_detail(domain: str, hours: int = 24) -> dict[str, Any]:
             "alerts_recent": alerts_recent, "alerts_recent_partial": alerts_recent_partial}
 
 
-async def multi_site_ips(hours: int = 24, page: int = 1, page_size: int = 25) -> dict[str, Any]:
-    cached = _ip_cache.get(hours)
+async def multi_site_ips(minutes: int = 5, page: int = 1, page_size: int = 25) -> dict[str, Any]:
+    cached = _ip_cache.get(minutes)
     if cached and (datetime.now(timezone.utc) - cached[0]).total_seconds() < 60:
         result = cached[1]
-        return {"hours": hours, "total": result["total"], "page": page,
+        return {"minutes": minutes, "total": result["total"], "page": page,
                 "page_size": page_size, "items": result["items"][(page - 1) * page_size:page * page_size]}
     async with _ip_lock:
-        cached = _ip_cache.get(hours)
+        cached = _ip_cache.get(minutes)
         if cached and (datetime.now(timezone.utc) - cached[0]).total_seconds() < 60:
             result = cached[1]
         else:
-            result = await _build_multi_site_ips(hours)
-            _ip_cache[hours] = (datetime.now(timezone.utc), result)
-        return {"hours": hours, "total": result["total"], "page": page,
+            result = await _build_multi_site_ips(minutes)
+            _ip_cache[minutes] = (datetime.now(timezone.utc), result)
+        return {"minutes": minutes, "total": result["total"], "page": page,
                 "page_size": page_size, "items": result["items"][(page - 1) * page_size:page * page_size]}
 
 
-async def _build_multi_site_ips(hours: int) -> dict[str, Any]:
+async def _build_multi_site_ips(minutes: int) -> dict[str, Any]:
     inventory = await discover_sources()
     sources = usable(inventory["sources"])
-    bounds = window(hours)
+    bounds = window(minutes)
     by_ip: dict[str, dict[str, Any]] = {}
     for fields, rows in grouped(sources, ("domain", "status", "status_kind", "ip")):
         after = None
@@ -606,4 +646,4 @@ async def _build_multi_site_ips(hours: int) -> dict[str, Any]:
                        "failed_domain_count": sum(1 for row in domains if row["s4"]),
                        "domains": domains})
     result.sort(key=lambda row: (-row["failed_domain_count"], -row["requests"], row["ip"]))
-    return {"hours": hours, "items": result, "total": len(result)}
+    return {"minutes": minutes, "items": result, "total": len(result)}

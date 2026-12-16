@@ -11,6 +11,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from time import monotonic
 from zoneinfo import ZoneInfo
 from uuid import uuid4
 
@@ -28,6 +29,7 @@ from services.wazuh_indexer import ALERTS_INDEX
 
 logger = structlog.get_logger(__name__)
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
+_PROCESS_BOOT_ID = uuid4().hex
 ARCHIVES_INDEX = "wazuh-archives-*"
 SOURCE_INDEXES = (("alerts", ALERTS_INDEX, "@timestamp"), ("archives", ARCHIVES_INDEX, "timestamp"))
 MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
@@ -66,6 +68,27 @@ def day_bounds(day: date) -> tuple[datetime, datetime]:
     start = datetime.combine(day, time.min, ART).astimezone(timezone.utc).replace(tzinfo=None)
     end = datetime.combine(day + timedelta(days=1), time.min, ART).astimezone(timezone.utc).replace(tzinfo=None)
     return start, end
+
+
+def art_today(now: datetime | None = None) -> date:
+    current = now or utc_now()
+    return current.replace(tzinfo=timezone.utc).astimezone(ART).date()
+
+
+def _incremental_refresh_enabled() -> bool:
+    return bool(get_settings().candidate_incremental_refresh)
+
+
+def _refresh_fingerprint(rules: list[CandidateRule], excluded_ips_json: str) -> str:
+    payload = {
+        "rules": [
+            [r.id, r.version, r.category, r.sources, r.decision_mode,
+             r.min_level, r.min_count, r.window_minutes, r.pattern, r.rule_ids_json]
+            for r in rules
+        ],
+        "excluded_ips": sorted(loads(excluded_ips_json, [])),
+    }
+    return hashlib.sha256(dumps(payload).encode()).hexdigest()[:16]
 
 
 def get_nested(obj: dict, *keys: str) -> object:
@@ -253,9 +276,16 @@ def observation_event(row: CandidateObservation) -> Event:
                  row.rule_id, row.level, row.description, loads(row.groups_json, []), row.log, ("alerts",))
 
 
-async def persist_observations(events: list[Event]) -> set[tuple[str, str]]:
+async def persist_observations(
+    events: list[Event],
+    *,
+    incremental: bool | None = None,
+    stats: dict[str, int] | None = None,
+) -> set[tuple[str, str]]:
     """Commit every alert IP before rules or provider calls; re-reads are idempotent."""
+    use_incremental = _incremental_refresh_enabled() if incremental is None else incremental
     affected: set[tuple[str, str]] = set()
+    new_count = 0
     by_key = {hashlib.sha256(dumps([event.ref, event.agent_id, event.ip]).encode()).hexdigest(): event
               for event in events if "alerts" in (event.sources or (event.source,))}
     async with async_session_factory() as db:
@@ -266,31 +296,38 @@ async def persist_observations(events: list[Event]) -> set[tuple[str, str]]:
                 CandidateObservation.event_key.in_(keys[offset:offset + 500])))).all())
         for key, event in by_key.items():
             day = str(event.at.replace(tzinfo=timezone.utc).astimezone(ART).date())
-            affected.add((day, event.ip))
             if key in existing:
+                if not use_incremental:
+                    affected.add((day, event.ip))
                 continue
+            new_count += 1
+            affected.add((day, event.ip))
             db.add(CandidateObservation(event_key=key, day=day, ip=event.ip, at=event.at,
                 agent_id=event.agent_id, agent_name=event.agent_name, rule_id=event.rule_id,
                 level=event.level, description=event.description, groups_json=dumps(event.groups),
                 log=event.log, ref=event.ref))
-        await db.flush()
-        for day, ip in affected:
-            rows = (await db.scalars(select(CandidateObservation).where(
-                CandidateObservation.day == day, CandidateObservation.ip == ip).order_by(CandidateObservation.at))).all()
-            candidate = await db.scalar(select(BlockCandidate).where(BlockCandidate.day == day, BlockCandidate.ip == ip))
-            if candidate is None:
-                candidate = BlockCandidate(day=day, ip=ip, first_seen=rows[0].at,
-                    last_seen=rows[-1].at, decided_at=utc_now(), decision_source="observation")
-                db.add(candidate)
-            candidate.first_seen = min(candidate.first_seen, rows[0].at)
-            candidate.last_seen = max(candidate.last_seen, rows[-1].at)
-            candidate.observed_count = len(rows)
-            candidate.event_count = max(candidate.event_count or 0, len(rows))
-            candidate.max_level = max(row.level for row in rows)
-            candidate.agent_ids_json = dumps(sorted({row.agent_id for row in rows}))
-            candidate.agent_names_json = dumps(sorted({row.agent_name for row in rows}))
-            candidate.source_types_json = dumps(sorted({*loads(candidate.source_types_json, []), "alerts"}))
-        await db.commit()
+        if affected or new_count:
+            await db.flush()
+            for day, ip in affected:
+                rows = (await db.scalars(select(CandidateObservation).where(
+                    CandidateObservation.day == day, CandidateObservation.ip == ip).order_by(CandidateObservation.at))).all()
+                candidate = await db.scalar(select(BlockCandidate).where(BlockCandidate.day == day, BlockCandidate.ip == ip))
+                if candidate is None:
+                    candidate = BlockCandidate(day=day, ip=ip, first_seen=rows[0].at,
+                        last_seen=rows[-1].at, decided_at=utc_now(), decision_source="observation")
+                    db.add(candidate)
+                candidate.first_seen = min(candidate.first_seen, rows[0].at)
+                candidate.last_seen = max(candidate.last_seen, rows[-1].at)
+                candidate.observed_count = len(rows)
+                candidate.event_count = max(candidate.event_count or 0, len(rows))
+                candidate.max_level = max(row.level for row in rows)
+                candidate.agent_ids_json = dumps(sorted({row.agent_id for row in rows}))
+                candidate.agent_names_json = dumps(sorted({row.agent_name for row in rows}))
+                candidate.source_types_json = dumps(sorted({*loads(candidate.source_types_json, []), "alerts"}))
+            await db.commit()
+    if stats is not None:
+        stats["new_observations"] = new_count
+        stats["persist_ips"] = len(affected)
     return affected
 
 
@@ -314,8 +351,20 @@ async def persist_missing_origins(events: list[MissingOrigin]) -> int:
     return len(keys)
 
 
-async def refresh_status(affected: set[tuple[str, str]], rules: list[CandidateRule]) -> None:
-    now = utc_now()
+async def refresh_status(
+    affected: set[tuple[str, str]],
+    rules: list[CandidateRule],
+    *,
+    now: datetime | None = None,
+    stats: dict[str, int] | None = None,
+) -> None:
+    now = now or utc_now()
+    rows_loaded = 0
+    if not affected:
+        if stats is not None:
+            stats["refresh_ips"] = 0
+            stats["refresh_rows_loaded"] = 0
+        return
     async with async_session_factory() as db:
         config = await db.get(CandidateConfig, 1)
         excluded_networks = [ipaddress.ip_network(value, strict=False)
@@ -326,6 +375,7 @@ async def refresh_status(affected: set[tuple[str, str]], rules: list[CandidateRu
                 continue
             history = (await db.scalars(select(CandidateObservation).where(
                 CandidateObservation.day == day, CandidateObservation.ip == ip).order_by(CandidateObservation.at))).all()
+            rows_loaded += len(history)
             events = [observation_event(row) for row in history]
             if not events and candidate.legacy_coverage:
                 candidate.status = "sin_evaluar"
@@ -380,6 +430,9 @@ async def refresh_status(affected: set[tuple[str, str]], rules: list[CandidateRu
             candidate.status, candidate.status_reason = status, reason
             candidate.attempt_count, candidate.threshold_count = count, threshold
         await db.commit()
+    if stats is not None:
+        stats["refresh_ips"] = len(affected)
+        stats["refresh_rows_loaded"] = rows_loaded
 
 
 async def seed() -> None:
@@ -655,6 +708,8 @@ def rule_dict(rule: CandidateRule) -> dict:
 
 
 def config_dict(config: CandidateConfig) -> dict:
+    now = utc_now()
+    live_backlog = max(0, int((now - config.cursor_at).total_seconds())) if config.cursor_at else None
     return {"enabled": config.enabled, "include_archives": config.include_archives,
             "poll_seconds": config.poll_seconds, "prompt_text": config.prompt_text,
             "prompt_version": config.prompt_version,
@@ -663,6 +718,7 @@ def config_dict(config: CandidateConfig) -> dict:
             "excluded_ips": loads(config.excluded_ips_json, []),
             "last_run_at": config.last_run_at, "cursor_at": config.cursor_at,
             "last_reconcile_at": config.last_reconcile_at, "last_error": config.last_error,
+            "server_now": now, "live_backlog_seconds": live_backlog,
             "last_run": loads(config.last_run_json, {})}
 
 
@@ -694,7 +750,9 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
     if _scan_lock.locked():
         raise RuntimeError("Ya hay un análisis de candidatos en ejecución")
     async with _scan_lock, scan_lease():
+        t_total = monotonic()
         await seed()
+        incremental_enabled = _incremental_refresh_enabled()
         async with async_session_factory() as db:
             config = await db.get(CandidateConfig, 1)
             rules = (await db.scalars(select(CandidateRule).where(CandidateRule.enabled == True).order_by(CandidateRule.id))).all()  # noqa: E712
@@ -704,6 +762,10 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
             cursor_at = config.cursor_at
             included = set(loads(config.included_agent_ids_json, []))
             excluded = set(loads(config.excluded_agent_ids_json, []))
+            excluded_ips_json = config.excluded_ips_json
+            prev_run = loads(config.last_run_json, {})
+            if not isinstance(prev_run, dict):
+                prev_run = {}
         day_start, day_end = day_bounds(day)
         end = min(day_end, utc_now() + timedelta(seconds=1)) if scheduled or recent_minutes else day_end
         if end <= day_start:
@@ -719,11 +781,21 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
                                max(day_start - timedelta(minutes=lookback), end - timedelta(minutes=max(lookback, recent_minutes))))
             else:
                 fetch_start = day_start - timedelta(minutes=lookback)
+            t_fetch = monotonic()
             events, warnings, missing = await fetch_events(fetch_start, end, include_archives)
             events = [e for e in events if (not included or e.agent_id in included) and e.agent_id not in excluded]
             missing = [e for e in missing if (not included or e.agent_id in included) and e.agent_id not in excluded]
-            affected = await persist_observations(events)
+            fetch_ms = round((monotonic() - t_fetch) * 1000, 1)
+
+            t_persist = monotonic()
+            persist_stats: dict[str, int] = {}
+            affected = await persist_observations(events, incremental=incremental_enabled, stats=persist_stats)
             missing_count = await persist_missing_origins(missing)
+            persist_ms = round((monotonic() - t_persist) * 1000, 1)
+
+            t_eval = monotonic()
+            ai_elapsed_s = 0.0
+            evaluated_ips: set[tuple[str, str]] = set()
             created = positives = negatives = ai_calls = ai_limited = 0
             for rule in rules:
                 for window in windows_for_rule(rule, events, fetch_start if scheduled else day_start, end):
@@ -764,7 +836,9 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
                             response, model, technical = None, None, f"Límite de {MAX_AI_CALLS_PER_SCAN} consultas IA por análisis"
                         else:
                             ai_calls += 1
+                            t_ai = monotonic()
                             response, model, technical = await ask_ai(prompt, payload)
+                            ai_elapsed_s += monotonic() - t_ai
                         yes = bool(response and response["decision"] == "SI")
                         source = "ai" if response else "fallback"
                         reason = str(response["motivo"]) if response else "Evaluación IA pendiente por falla o límite"
@@ -802,24 +876,125 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
                                 methods = set((candidate.decision_source or "").split("+")) | {source}
                                 candidate.decision_source = "+".join(method for method in ("automatic", "ai") if method in methods)
                         await db.commit()
+                    evaluated_ips.add((event_day, last.ip))
                     created += 1
                     positives += int(yes)
                     negatives += int(not yes)
+            evaluate_ms = round((monotonic() - t_eval) * 1000, 1)
+            ai_ms = round(ai_elapsed_s * 1000, 1)
             if ai_limited:
                 warnings.append(f"{ai_limited} evaluaciones quedaron pendientes por el límite de consultas IA")
+
+            t_refresh = monotonic()
+            refresh_now = utc_now()
+            today_art = str(art_today(refresh_now))
+            fingerprint = _refresh_fingerprint(rules, excluded_ips_json)
+            refresh_targets: set[tuple[str, str]] = set(affected) | evaluated_ips
+            prev_refresh_at = parse_time(prev_run.get("refresh_at_utc"))
+            prev_refresh_day = prev_run.get("refresh_day")
+            prev_fingerprint = prev_run.get("refresh_fingerprint")
+            prev_boot_id = prev_run.get("refresh_boot_id")
+
+            if not incremental_enabled:
+                refresh_mode, refresh_reason = "full", "disabled"
+            elif not scheduled:
+                refresh_mode, refresh_reason = "full", "non_scheduled"
+            elif prev_boot_id != _PROCESS_BOOT_ID:
+                refresh_mode, refresh_reason = "full", "cold_start"
+            elif prev_refresh_at is None:
+                refresh_mode, refresh_reason = "full", "first_run"
+            elif prev_refresh_day != today_art:
+                refresh_mode, refresh_reason = "full", "day_changed"
+            elif prev_fingerprint != fingerprint:
+                refresh_mode, refresh_reason = "full", "config_changed"
+            else:
+                refresh_mode, refresh_reason = "incremental", "incremental"
+
+            refreshed_today_scope = False
             if scheduled:
                 async with async_session_factory() as db:
-                    active = (await db.scalars(select(BlockCandidate).where(BlockCandidate.day == str(datetime.now(ART).date())))).all()
-                    affected.update((row.day, row.ip) for row in active)
-            await refresh_status(affected, rules)
-            result = {"day": str(day), "scope": f"last_{recent_minutes}m" if recent_minutes else "scheduled" if scheduled else "full_day",
+                    if refresh_mode == "full":
+                        ips = (await db.scalars(select(BlockCandidate.ip).where(
+                            BlockCandidate.day == today_art))).all()
+                    else:
+                        cutoff = min(prev_refresh_at, refresh_now) - timedelta(minutes=lookback, seconds=1)
+                        ips = (await db.scalars(select(BlockCandidate.ip).where(
+                            BlockCandidate.day == today_art,
+                            BlockCandidate.last_seen >= cutoff))).all()
+                refresh_targets.update((today_art, ip) for ip in ips)
+                refreshed_today_scope = True
+            else:
+                event_pairs = {
+                    (str(e.at.replace(tzinfo=timezone.utc).astimezone(ART).date()), e.ip)
+                    for e in events if "alerts" in (e.sources or (e.source,))
+                }
+                refresh_targets.update(event_pairs)
+                if recent_minutes is None or recent_minutes >= 1440:
+                    target_day = str(day)
+                    async with async_session_factory() as db:
+                        ips = (await db.scalars(select(BlockCandidate.ip).where(
+                            BlockCandidate.day == target_day))).all()
+                    refresh_targets.update((target_day, ip) for ip in ips)
+                    if target_day == today_art:
+                        refreshed_today_scope = True
+
+            refresh_stats: dict[str, int] = {}
+            await refresh_status(refresh_targets, rules, now=refresh_now, stats=refresh_stats)
+            refresh_ms = round((monotonic() - t_refresh) * 1000, 1)
+            total_ms = round((monotonic() - t_total) * 1000, 1)
+
+            refresh_meta = (
+                {
+                    "refresh_at_utc": refresh_now.isoformat() + "Z",
+                    "refresh_day": today_art,
+                    "refresh_fingerprint": fingerprint,
+                    "refresh_boot_id": _PROCESS_BOOT_ID,
+                }
+                if refreshed_today_scope
+                else {
+                    k: prev_run[k]
+                    for k in ("refresh_at_utc", "refresh_day", "refresh_fingerprint", "refresh_boot_id")
+                    if k in prev_run
+                }
+            )
+            scope = f"last_{recent_minutes}m" if recent_minutes else "scheduled" if scheduled else "full_day"
+            backlog_seconds = max(0, int((utc_now() - end).total_seconds())) if scheduled else 0
+            result = {"day": str(day), "scope": scope,
                       "from_utc": fetch_start.isoformat() + "Z", "to_utc": end.isoformat() + "Z",
-                      "backlog_seconds": max(0, int((utc_now() - end).total_seconds())) if scheduled else 0,
-                      "events": len(events), "observed_ips": len(affected),
+                      "backlog_seconds": backlog_seconds,
+                      "events": len(events), "observed_ips": len(refresh_targets),
+                      "new_observations": persist_stats.get("new_observations", 0),
+                      "persist_ips": persist_stats.get("persist_ips", 0),
+                      "refresh_ips": refresh_stats.get("refresh_ips", len(refresh_targets)),
+                      "refresh_rows_loaded": refresh_stats.get("refresh_rows_loaded", 0),
+                      "refresh_mode": refresh_mode, "refresh_reason": refresh_reason,
+                      "fetch_ms": fetch_ms, "persist_ms": persist_ms,
+                      "evaluate_ms": evaluate_ms, "ai_ms": ai_ms,
+                      "refresh_ms": refresh_ms, "total_ms": total_ms,
                       "alerts_without_origin": missing_count,
                       "evaluations": created, "ai_calls": ai_calls,
                       "positive_evaluations": positives, "negative_evaluations": negatives,
-                      "warnings": warnings, "scheduled": scheduled}
+                      "warnings": warnings, "scheduled": scheduled,
+                      **refresh_meta}
+            logger.info(
+                "candidate_scan_timing",
+                scope=scope,
+                refresh_mode=refresh_mode,
+                refresh_reason=refresh_reason,
+                fetch_ms=fetch_ms,
+                persist_ms=persist_ms,
+                evaluate_ms=evaluate_ms,
+                ai_ms=ai_ms,
+                refresh_ms=refresh_ms,
+                total_ms=total_ms,
+                events=len(events),
+                new_observations=result["new_observations"],
+                persist_ips=result["persist_ips"],
+                refresh_ips=result["refresh_ips"],
+                refresh_rows_loaded=result["refresh_rows_loaded"],
+                ai_calls=ai_calls,
+                backlog_seconds=backlog_seconds,
+            )
             async with async_session_factory() as db:
                 config = await db.get(CandidateConfig, 1)
                 config.last_run_at, config.last_error, config.last_run_json = utc_now(), None, dumps(result)
@@ -835,24 +1010,35 @@ async def scan(day: date, *, scheduled: bool = False, recent_minutes: int | None
             raise
 
 
+async def scheduler_step() -> float:
+    async with async_session_factory() as db:
+        config = await db.get(CandidateConfig, 1)
+        enabled, interval, last = config.enabled, config.poll_seconds, config.last_run_at
+        cursor, reconciled, last_error = config.cursor_at, config.last_reconcile_at, config.last_error
+    now = utc_now()
+    due_by_interval = not last or (now - last).total_seconds() >= interval
+    due_by_backlog = cursor is not None and not last_error and (now - cursor).total_seconds() > interval
+    if enabled and (due_by_interval or due_by_backlog):
+        result = await scan(art_today(now), scheduled=True)
+        if result.get("backlog_seconds", 0) > interval:
+            return 0.0
+    elif enabled and (not reconciled or (now - reconciled).total_seconds() >= 21600):
+        await scan(art_today(now), recent_minutes=1440)
+        async with async_session_factory() as db:
+            current = await db.get(CandidateConfig, 1)
+            current.last_reconcile_at = utc_now()
+            await db.commit()
+    return 15.0
+
+
 async def scheduler() -> None:
     await seed()
     while True:
+        delay = 15.0
         try:
-            async with async_session_factory() as db:
-                config = await db.get(CandidateConfig, 1)
-                enabled, interval, last = config.enabled, config.poll_seconds, config.last_run_at
-                reconciled = config.last_reconcile_at
-            if enabled and (not last or (utc_now() - last).total_seconds() >= interval):
-                await scan(datetime.now(ART).date(), scheduled=True)
-            elif enabled and (not reconciled or (utc_now() - reconciled).total_seconds() >= 21600):
-                await scan(datetime.now(ART).date(), recent_minutes=1440)
-                async with async_session_factory() as db:
-                    current = await db.get(CandidateConfig, 1)
-                    current.last_reconcile_at = utc_now()
-                    await db.commit()
+            delay = await scheduler_step()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.warning("candidate_scheduler_error", error=str(exc)[:250])
-        await asyncio.sleep(15)
+        await asyncio.sleep(delay)

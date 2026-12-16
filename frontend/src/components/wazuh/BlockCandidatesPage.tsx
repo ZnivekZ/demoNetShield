@@ -16,6 +16,12 @@ const emptyRule: CandidateRuleInput = {
   min_level: 0, min_count: 5, window_minutes: 10, pattern: '', rule_ids: [],
 };
 
+const parseUtcMs = (value: string | null | undefined): number | null => {
+  if (!value) return null;
+  const ms = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`);
+  return Number.isNaN(ms) ? null : ms;
+};
+
 const formatTime = (value: string | null | undefined) => value
   ? new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })
   : '—';
@@ -62,6 +68,7 @@ export default function BlockCandidatesPage() {
   const [ruleDraft, setRuleDraft] = useState<CandidateRuleInput>(emptyRule);
   const [ruleIdsText, setRuleIdsText] = useState('');
   const [formMessage, setFormMessage] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const config = useQuery({ queryKey: ['candidates', 'config'], queryFn: candidateApi.config, refetchInterval: 15_000 });
   const days = useQuery({ queryKey: ['candidates', 'days'], queryFn: candidateApi.days, refetchInterval: 15_000 });
@@ -78,16 +85,30 @@ export default function BlockCandidatesPage() {
   const includedAgents = includedAgentsInput ?? config.data?.included_agent_ids.join(', ') ?? '';
   const excludedAgents = excludedAgentsInput ?? config.data?.excluded_agent_ids.join(', ') ?? '';
   const excludedIps = excludedIpsInput ?? config.data?.excluded_ips.join(', ') ?? '';
+  const cursorMs = parseUtcMs(config.data?.cursor_at);
+  const liveLagSeconds = (() => {
+    if (!config.data?.enabled) return null;
+    if (typeof config.data.live_backlog_seconds === 'number') {
+      const elapsedSinceFetch = config.dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - config.dataUpdatedAt) / 1000)) : 0;
+      return Math.max(0, config.data.live_backlog_seconds + elapsedSinceFetch);
+    }
+    if (cursorMs !== null) {
+      return Math.max(0, Math.floor((nowMs - cursorMs) / 1000));
+    }
+    return null;
+  })();
+  const lagWarningThreshold = Math.max(config.data?.poll_seconds ?? 60, 60) + 30;
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      setNowMs(Date.now());
       const today = todayART();
       if (today !== previousToday.current) {
         const yesterday = previousToday.current;
         previousToday.current = today;
         setDay(current => current === yesterday ? today : current);
       }
-    }, 30_000);
+    }, 5_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -158,7 +179,12 @@ export default function BlockCandidatesPage() {
           <span>{config.data?.enabled ? 'Monitoreo automático activo' : 'Monitoreo automático pausado'} · {recentMinutes === null
             ? `${days.data?.find(item => item.day === day)?.count ?? daily.data?.length ?? '—'} IP observadas el ${day}`
             : `${daily.data?.length ?? '—'} IP mostradas en los últimos ${recentMinutes} min · página ${page}`}</span>
-          <span className="text-surface-400">Última sincronización: {formatTime(config.data?.cursor_at)}</span>
+          <span className="text-surface-400">
+            Última sincronización: {formatTime(config.data?.cursor_at)}
+            {liveLagSeconds !== null && liveLagSeconds > lagWarningThreshold && (
+              <span className="ml-2 text-amber-300">· Atraso actual: {Math.ceil(liveLagSeconds / 60)} min</span>
+            )}
+          </span>
         </div>}
         {viewMode === 'detailed' && <div className="bg-surface-900 border border-surface-800 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-3"><h2 className="font-semibold text-sm">Recepción desde Wazuh Indexer</h2><button onClick={() => void sources.refetch()} className="text-xs text-brand-300 flex items-center gap-1"><RefreshCw size={13} /> Actualizar</button></div>
@@ -171,7 +197,7 @@ export default function BlockCandidatesPage() {
           {sources.isLoading && <p className="text-xs text-surface-400">Consultando el Indexer…</p>}
           {sources.isError && <p className="text-xs text-red-400">No se pudo consultar el estado de las fuentes.</p>}
           <p className="text-xs text-surface-500">Cada IP de origen reconocible en alertas aparece automáticamente, aunque esté bajo el umbral. Última sincronización: {formatTime(config.data?.cursor_at)}.</p>
-          {typeof config.data?.last_run?.backlog_seconds === 'number' && Number(config.data.last_run.backlog_seconds) > 60 && <p className="text-xs text-amber-300">Recuperando eventos atrasados: {Math.ceil(Number(config.data.last_run.backlog_seconds)/60)} minutos de atraso estimado.</p>}
+          {liveLagSeconds !== null && liveLagSeconds > lagWarningThreshold && <p className="text-xs text-amber-300">Recuperando eventos atrasados: {Math.ceil(liveLagSeconds / 60)} minutos de atraso actual.</p>}
           {recentMinutes === null && !!missing.data?.count && <details className="text-xs text-amber-300"><summary>{missing.data.count} alertas del día sin IP de origen identificable</summary><div className="mt-2 max-h-32 overflow-auto">{missing.data.examples.map(item=><p key={item.ref}>{formatTime(item.at)} · agente {item.agent_id} · nivel {item.level} · {item.description} · ref {item.ref}</p>)}</div></details>}
         </div>}
         <div className="space-y-2">

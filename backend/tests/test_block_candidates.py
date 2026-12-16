@@ -3,7 +3,7 @@
 import os
 import asyncio
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 import json
 
@@ -184,3 +184,291 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
             candidate = await db.scalar(select(BlockCandidate))
             self.assertEqual(candidate.status, "pendiente_revision")
             self.assertIsNone(candidate.attempt_count)
+
+    async def test_overlap_duplicates_do_not_trigger_persist_in_incremental_mode(self):
+        t0 = datetime(2026, 12, 16, 13, 0)
+        events = [
+            service.Event("e1", "8.8.8.8", t0, "001", "srv1", "alerts", "5710", 5,
+                          "sshd Failed password", [], "sshd[101]: Failed password from 8.8.8.8"),
+            service.Event("e2", "1.1.1.1", t0, "001", "srv1", "alerts", "1001", 3,
+                          "generic info", [], "generic log from 1.1.1.1"),
+        ]
+        stats1: dict[str, int] = {}
+        affected1 = await service.persist_observations(events, incremental=True, stats=stats1)
+        self.assertEqual(len(affected1), 2)
+        self.assertEqual(stats1["new_observations"], 2)
+        self.assertEqual(stats1["persist_ips"], 2)
+
+        stats2: dict[str, int] = {}
+        affected2 = await service.persist_observations(events, incremental=True, stats=stats2)
+        self.assertEqual(affected2, set())
+        self.assertEqual(stats2["new_observations"], 0)
+        self.assertEqual(stats2["persist_ips"], 0)
+
+        # Rollback mode (incremental=False) preserves legacy behavior
+        stats3: dict[str, int] = {}
+        affected3 = await service.persist_observations(events, incremental=False, stats=stats3)
+        self.assertEqual(len(affected3), 2)
+        self.assertEqual(stats3["new_observations"], 0)
+        self.assertEqual(stats3["persist_ips"], 2)
+
+    async def test_window_expiration_updates_status_without_new_alerts(self):
+        t0 = datetime(2026, 12, 16, 13, 5)  # 10:05 ART
+        attacker_events = [
+            service.Event(f"ssh-{i}", "8.8.8.8", t0 - timedelta(minutes=4 - i),
+                          "001", "srv1", "alerts", "5710", 5,
+                          "sshd Failed password", [], f"sshd[{200+i}] Failed password from 8.8.8.8")
+            for i in range(5)
+        ]
+        old_idle = service.Event("idle-1", "9.9.9.9", t0 - timedelta(hours=2),
+                                 "001", "srv1", "alerts", "1001", 3,
+                                 "generic info", [], "benign log from 9.9.9.9")
+
+        await service.seed()
+        async with self.sessions() as db:
+            cfg = await db.get(CandidateConfig, 1)
+            cfg.cursor_at = t0 - timedelta(minutes=5)
+            await db.commit()
+
+        # Pass 1: cold start -> full refresh
+        with patch.object(service, "utc_now", return_value=t0), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=(attacker_events + [old_idle], [], []))):
+            r1 = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r1["refresh_mode"], "full")
+        self.assertEqual(r1["refresh_reason"], "cold_start")
+        self.assertEqual(r1["refresh_ips"], 2)
+        for metric in ("fetch_ms", "persist_ms", "evaluate_ms", "ai_ms", "refresh_ms", "total_ms",
+                       "new_observations", "persist_ips", "refresh_ips", "refresh_rows_loaded"):
+            self.assertIn(metric, r1)
+        async with self.sessions() as db:
+            att = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "8.8.8.8"))
+            self.assertEqual(att.status, "cumple_criterio")
+
+        # Pass 2: 20 minutes later, no new alerts -> incremental still refreshes attacker whose window expired
+        t1 = t0 + timedelta(minutes=20)
+        with patch.object(service, "utc_now", return_value=t1), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            r2 = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r2["refresh_mode"], "incremental")
+        self.assertEqual(r2["refresh_ips"], 1)  # only 8.8.8.8; 9.9.9.9 was already out of window
+        async with self.sessions() as db:
+            att = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "8.8.8.8"))
+            self.assertEqual(att.status, "bajo_umbral")
+
+        # Pass 3: another 15 minutes later, no new alerts -> neither IP is in window anymore
+        t2 = t1 + timedelta(minutes=15)
+        with patch.object(service, "utc_now", return_value=t2), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            r3 = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r3["refresh_mode"], "incremental")
+        self.assertEqual(r3["refresh_ips"], 0)
+        self.assertEqual(r3["refresh_rows_loaded"], 0)
+
+    async def test_config_or_rule_change_triggers_full_refresh(self):
+        t0 = datetime(2026, 12, 16, 13, 0)
+        ev = service.Event("a1", "8.8.4.4", t0 - timedelta(hours=1), "001", "srv1", "alerts",
+                           "5710", 5, "sshd Failed password", [], "sshd[301] Failed password from 8.8.4.4")
+        with patch.object(service, "utc_now", return_value=t0), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([ev], [], []))):
+            await service.scan(date(2026, 12, 16), scheduled=True)
+
+        # Steady-state incremental skips the old IP
+        t1 = t0 + timedelta(minutes=2)
+        with patch.object(service, "utc_now", return_value=t1), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            r_inc = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r_inc["refresh_mode"], "incremental")
+        self.assertEqual(r_inc["refresh_ips"], 0)
+
+        # Exclude IP in config -> must trigger full refresh and mark it excluida
+        async with self.sessions() as db:
+            cfg = await db.get(CandidateConfig, 1)
+            cfg.excluded_ips_json = json.dumps(["8.8.4.4/32"])
+            await db.commit()
+        t2 = t1 + timedelta(minutes=2)
+        with patch.object(service, "utc_now", return_value=t2), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            r_cfg = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r_cfg["refresh_mode"], "full")
+        self.assertEqual(r_cfg["refresh_reason"], "config_changed")
+        self.assertEqual(r_cfg["refresh_ips"], 1)
+        async with self.sessions() as db:
+            cand = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "8.8.4.4"))
+            self.assertEqual(cand.status, "excluida")
+
+        # Rule version bump -> also triggers full refresh
+        async with self.sessions() as db:
+            rule = await db.scalar(select(CandidateRule).order_by(CandidateRule.id))
+            rule.version += 1
+            await db.commit()
+        t3 = t2 + timedelta(minutes=2)
+        with patch.object(service, "utc_now", return_value=t3), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            r_rule = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r_rule["refresh_mode"], "full")
+        self.assertEqual(r_rule["refresh_reason"], "config_changed")
+
+    async def test_incremental_and_full_refresh_produce_identical_states_over_timeline(self):
+        # Build a multi-pass timeline with varied IPs, overlaps, window expiration, rule edits, and day rollover
+        base = datetime(2026, 12, 16, 13, 0)  # 10:00 ART
+        e_att = [
+            service.Event(f"att-{i}", "45.33.32.10", base + timedelta(minutes=i),
+                          "001", "srv1", "alerts", "5710", 5,
+                          "sshd Failed password", [], f"sshd[{500+i}] Failed password from 45.33.32.10")
+            for i in range(5)
+        ]
+        e_low = [
+            service.Event("low-1", "45.33.32.20", base + timedelta(minutes=1),
+                          "001", "srv1", "alerts", "5710", 5,
+                          "sshd Failed password", [], "sshd[601] Failed password from 45.33.32.20"),
+            service.Event("low-2", "45.33.32.20", base + timedelta(minutes=3),
+                          "001", "srv1", "alerts", "5710", 5,
+                          "sshd Failed password", [], "sshd[602] Failed password from 45.33.32.20"),
+        ]
+        e_priv = [
+            service.Event("priv-1", "10.0.0.5", base + timedelta(minutes=2),
+                          "002", "lan", "alerts", "5710", 5,
+                          "sshd Failed password", [], "sshd[701] Failed password from 10.0.0.5")
+        ]
+        e_norule = [
+            service.Event("nr-1", "45.33.32.50", base + timedelta(minutes=1),
+                          "003", "app", "alerts", "1002", 3,
+                          "misc notice", [], "hello from 45.33.32.50")
+        ]
+        e_uncorr = [
+            service.Event(f"unc-{i}", "45.33.32.30", base + timedelta(minutes=6, seconds=i * 10),
+                          "001", "srv1", "alerts", "5710", 5,
+                          "sshd authentication failed", [], "Failed password from 45.33.32.30")
+            for i in range(5)
+        ]
+        # Next ART day event (2026-12-17 00:05 ART = 03:05 UTC)
+        next_day_t = datetime(2026, 12, 17, 3, 5)
+        e_next_day = [
+            service.Event("nd-1", "45.33.32.10", next_day_t - timedelta(minutes=1),
+                          "001", "srv1", "alerts", "5710", 5,
+                          "sshd Failed password", [], "sshd[801] Failed password from 45.33.32.10")
+        ]
+
+        steps = [
+            (base + timedelta(minutes=5), e_att[:3] + e_low + e_priv + e_norule, None),
+            # Overlap of e_att[:3] + 2 new events that cross threshold + uncorrelated IP
+            (base + timedelta(minutes=7), e_att + e_uncorr, None),
+            # Pure overlap, no new events
+            (base + timedelta(minutes=8), e_att + e_uncorr, None),
+            # Window expires for all active IPs with no new events
+            (base + timedelta(minutes=25), [], None),
+            # Quiet pass after expiration
+            (base + timedelta(minutes=40), [], None),
+            # Config change excludes 45.33.32.20
+            (base + timedelta(minutes=42), [], "exclude"),
+            # Day rollover
+            (next_day_t, e_next_day, None),
+        ]
+
+        async def run_scenario(incremental_flag: bool):
+            eng = create_async_engine("sqlite+aiosqlite:///:memory:")
+            async with eng.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            factory = async_sessionmaker(eng, expire_on_commit=False)
+            snapshots = []
+            results = []
+            prev_factory = service.async_session_factory
+            service.async_session_factory = factory
+            try:
+                await service.seed()
+                async with factory() as db:
+                    cfg = await db.get(CandidateConfig, 1)
+                    cfg.cursor_at = base
+                    await db.commit()
+                for step_now, step_events, action in steps:
+                    if action == "exclude":
+                        async with factory() as db:
+                            cfg = await db.get(CandidateConfig, 1)
+                            cfg.excluded_ips_json = json.dumps(["45.33.32.20/32"])
+                            await db.commit()
+                    with patch.object(service, "_incremental_refresh_enabled", return_value=incremental_flag), \
+                         patch.object(service, "utc_now", return_value=step_now), \
+                         patch.object(service, "fetch_events", new=AsyncMock(return_value=(step_events, [], []))):
+                        res = await service.scan(service.art_today(step_now), scheduled=True)
+                    results.append(res)
+                    async with factory() as db:
+                        rows = (await db.scalars(
+                            select(BlockCandidate).order_by(BlockCandidate.day, BlockCandidate.ip)
+                        )).all()
+                        snapshots.append([
+                            (r.day, r.ip, r.status, r.status_reason, r.attempt_count, r.threshold_count,
+                             r.observed_count, r.max_level, r.first_seen, r.last_seen, r.decision_source)
+                            for r in rows
+                        ])
+            finally:
+                service.async_session_factory = prev_factory
+                await eng.dispose()
+            return snapshots, results
+
+        inc_snaps, inc_res = await run_scenario(True)
+        full_snaps, full_res = await run_scenario(False)
+
+        for idx, (inc_snap, full_snap) in enumerate(zip(inc_snaps, full_snaps)):
+            self.assertEqual(inc_snap, full_snap, f"Mismatch at timeline step {idx}")
+
+        # Verify all status branches actually exercised across timeline
+        step1_by_ip = {(d, ip): st for d, ip, st, *_ in inc_snaps[1]}
+        step3_by_ip = {(d, ip): st for d, ip, st, *_ in inc_snaps[3]}
+        step5_by_ip = {(d, ip): st for d, ip, st, *_ in inc_snaps[5]}
+        self.assertEqual(step1_by_ip[("2026-12-16", "45.33.32.10")], "cumple_criterio")
+        self.assertEqual(step1_by_ip[("2026-12-16", "45.33.32.20")], "bajo_umbral")
+        self.assertEqual(step1_by_ip[("2026-12-16", "45.33.32.30")], "pendiente_revision")
+        self.assertEqual(step1_by_ip[("2026-12-16", "45.33.32.50")], "sin_regla")
+        self.assertEqual(step1_by_ip[("2026-12-16", "10.0.0.5")], "excluida")
+        self.assertEqual(step3_by_ip[("2026-12-16", "45.33.32.10")], "bajo_umbral")
+        self.assertEqual(step5_by_ip[("2026-12-16", "45.33.32.20")], "excluida")
+
+        # Verify incremental actually did less work on steady-state and quiet steps
+        self.assertEqual(inc_res[2]["persist_ips"], 0)
+        self.assertGreater(full_res[2]["persist_ips"], 0)
+        self.assertEqual(inc_res[4]["refresh_ips"], 0)
+        self.assertEqual(full_res[4]["refresh_ips"], 5)
+        self.assertEqual(inc_res[5]["refresh_reason"], "config_changed")
+        self.assertEqual(inc_res[6]["refresh_reason"], "day_changed")
+
+    async def test_scheduler_chains_immediately_when_behind_and_pauses_on_error(self):
+        await service.seed()
+        now = datetime(2026, 12, 16, 15, 0)
+        async with self.sessions() as db:
+            cfg = await db.get(CandidateConfig, 1)
+            cfg.enabled = True
+            cfg.poll_seconds = 60
+            cfg.cursor_at = now - timedelta(hours=2)
+            cfg.last_run_at = now - timedelta(seconds=5)  # ran 5s ago, still 2h behind
+            cfg.last_reconcile_at = now
+            await db.commit()
+
+        # First catch-up step: advances cursor by 1h -> still ~1h behind -> delay 0.0
+        with patch.object(service, "utc_now", return_value=now), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            delay1 = await service.scheduler_step()
+        self.assertEqual(delay1, 0.0)
+
+        # Second catch-up step: reaches now -> backlog <= 60 -> delay 15.0
+        with patch.object(service, "utc_now", return_value=now), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+            delay2 = await service.scheduler_step()
+        self.assertEqual(delay2, 15.0)
+
+        # Check live_backlog_seconds in config_dict
+        async with self.sessions() as db:
+            cfg = await db.get(CandidateConfig, 1)
+            cfg.cursor_at = now - timedelta(minutes=4)
+            cfg.last_run_at = now - timedelta(seconds=10)
+            cfg.last_error = "Indexer timeout"
+            await db.commit()
+            with patch.object(service, "utc_now", return_value=now):
+                data = service.config_dict(cfg)
+            self.assertEqual(data["live_backlog_seconds"], 240)
+
+        # With last_error set and last_run_at recent, scheduler must NOT spin immediately
+        with patch.object(service, "utc_now", return_value=now), \
+             patch.object(service, "scan", new=AsyncMock()) as mocked_scan:
+            delay3 = await service.scheduler_step()
+        self.assertEqual(delay3, 15.0)
+        mocked_scan.assert_not_awaited()

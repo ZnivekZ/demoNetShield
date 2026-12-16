@@ -140,6 +140,8 @@ class Settings(BaseSettings):
     alert_notification_threshold: int = 10  # Min alert level for push notifications
     auto_block_threshold: int = 12  # Min alert level for auto-blocking
     auto_block_enabled: bool = False  # Toggle automatic IP blocking
+    # Rollback switch for incremental refresh in block_candidate_service.py
+    candidate_incremental_refresh: bool = True
 
     # ── GLPI Asset Management ─────────────────────────────────────────────
     # High-Level REST API (OAuth2, "password" grant).

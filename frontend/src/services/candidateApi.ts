@@ -13,6 +13,8 @@ export interface CandidateConfig {
   last_run_at: string | null;
   cursor_at: string | null;
   last_error: string | null;
+  server_now?: string | null;
+  live_backlog_seconds?: number | null;
   last_run: Record<string, unknown>;
 }
 

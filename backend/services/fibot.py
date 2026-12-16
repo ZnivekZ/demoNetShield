@@ -59,7 +59,7 @@ class Documentation(Arguments):
 TOOLS = {
     "consultar_historial": (MemorySearch, "Busca investigaciones previas de Fibot por tema o IP. Devuelve preguntas, referencias al turno y métricas guardadas; los hechos históricos requieren verificar cobertura y vigencia. Usar para '¿ya había pasado?' o comparaciones con la semana pasada."),
     "listar_ips_extranjeras": (ForeignIPs, "Lista IP públicas no pertenecientes al país de referencia que hicieron peticiones HTTP observadas en accesos NPM de Wazuh Archives. Por defecto últimos 10 minutos; start/end para intervalo explícito. Requiere agentes seleccionados. GeoIP desconocido se informa aparte. No equivale a conexiones activas."),
-    "buscar_documentacion": (Documentation, "Busca procedimientos y referencias en la biblioteca RAG. No requiere agentes. Conservá y citá los identificadores citation_id entre corchetes, junto a las afirmaciones respaldadas."),
+    "buscar_documentacion": (Documentation, "Busca procedimientos y referencias en la biblioteca RAG. No requiere agentes. Citá con el formato [D...] usando el valor exacto de citation_id; no escribas [citation_id: D...]."),
     "consultar_mikrotik": (MikroTikRead, "Lee el MikroTik configurado, sin seleccionar agentes Wazuh. "
                           "Recursos: dhcp_leases y arp requieren ip o mac exacta; interfaces admite name exacto; "
                           "routes requiere destination exacta (por ejemplo 0.0.0.0/0); system_resource, "
@@ -190,6 +190,13 @@ def compact(data, limit=12):
         summary["scope"] = "Inventario actual de los agentes consultados, sin intervalo temporal."
         summary["query"] = {key: value for key, value in data.get("query", {}).items() if key != "period"}
     return summary
+
+
+def normalize_document_citations(content: str, allowed: set[str]) -> str:
+    """Accept a provider's labeled citation only when its ID was retrieved."""
+    return re.sub(r"\[\s*citation_id\s*:\s*(D[a-zA-Z0-9_-]+)\s*\]",
+                  lambda match: f"[{match.group(1)}]" if match.group(1) in allowed else match.group(0),
+                  content, flags=re.I)
 
 
 async def execute(name, args, agents, anchor, step, known_ips, model_call=None):
@@ -565,8 +572,9 @@ def first_request(prompt, agents, anchor, history):
         "Para procedimientos o configuraciones específicos buscá documentación con buscar_documentacion. "
         "Filtrá producto, tema y versión solo cuando se conozcan; si el filtro deja sin fuentes, probá sin tema o versión y explicá la aplicabilidad pendiente. "
         "El RAG es opcional según la tarea, no lo consultes para saludos o simples reformulaciones. "
-        "Citá extractos documentales usando [citation_id] exactamente, junto a la afirmación. No inventes citas. "
+        "Citá extractos documentales con el ID exacto en formato [D...], junto a la afirmación. No escribas [citation_id: D...] ni inventes citas. "
         "Si la fuente falta, no presentes un procedimiento específico como verificado. "
+        "Al explicar una regla Wazuh desde documentación, separá su definición de una alerta realmente observada; no atribuyas un ataque, una ruta de log ni el significado literal de una expresión regular sin evidencia. "
         "MikroTik consulta el router configurado y no requiere seleccionar agentes. "
         "Wazuh requiere agentes seleccionados; si faltan, pedí seleccionar los equipos para esa fuente. "
         "consultar_mikrotik da estado actual, incluido el conteo de entradas firewall_connections, y logs del búfer reciente; consultar_logs_mikrotik busca el histórico local recolectado. "
@@ -745,7 +753,7 @@ async def investigate(prompt, agents, anchor, history, step, save_result):
                 return "partial", "No pude verificar el incidente: faltó la consulta temporal a MikroTik."
             if not reply.get("content"):
                 return "partial", "El proveedor no completó la respuesta."
-            content = reply["content"]
+            content = normalize_document_citations(reply["content"], citations)
             issue = incident_answer_issue(content, incident_data) if incident_data is not None else None
             if issue:
                 await step("Atribución causal rechazada" if issue == "causa_no_confirmada" else
@@ -761,7 +769,7 @@ async def investigate(prompt, agents, anchor, history, step, save_result):
                     retry_messages = [*messages, {"role": "assistant", "content": content},
                                       {"role": "user", "content":
                                        "Reformulá tu respuesta usando solo los extractos documentales recuperados. "
-                                       "Citá cada afirmación técnica con su citation_id exacto entre corchetes; "
+                                       "Citá cada afirmación técnica con el ID exacto en formato [D...]; "
                                        "si la evidencia no alcanza, decilo. IDs disponibles: "
                                        + ", ".join(sorted(current_citations))}]
                     try:
@@ -770,7 +778,7 @@ async def investigate(prompt, agents, anchor, history, step, save_result):
                             "Solicitud de cita documental", "Respuesta con cita documental")
                     except TurnLimit as exc:
                         return "partial", str(exc)
-                    corrected_content = corrected.get("content") or ""
+                    corrected_content = normalize_document_citations(corrected.get("content") or "", current_citations)
                     corrected_citations = set(re.findall(r"\[(D[a-zA-Z0-9_-]+)\]", corrected_content))
                     if corrected_citations and corrected_citations <= current_citations:
                         content, cited, usage = corrected_content, corrected_citations, corrected_usage

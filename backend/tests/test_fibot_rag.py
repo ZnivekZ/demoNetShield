@@ -229,6 +229,24 @@ class RAGChat(IsolatedAsyncioTestCase):
         self.assertIn('[D31302]', answer)
         self.assertEqual(self.llm.await_count, 3)
 
+    async def test_labeled_retrieved_citation_is_normalized_without_retry(self):
+        source = {'citation_id': 'D31302', 'excerpt': 'Regla 31302: Nginx warning message.',
+                  'title': 'Reglas predeterminadas: 0260-nginx_rules.xml'}
+        self.llm.side_effect = [({'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'doc', 'type': 'function',
+            'function': {'name': 'buscar_documentacion', 'arguments': '{"question":"regla 31302"}'}}]}, {'tokens': 100}),
+            ({'role': 'assistant', 'content': 'La descripción indica una advertencia de Nginx [citation_id: D31302].'}, {'tokens': 100})]
+        with patch('services.rag.search', new_callable=AsyncMock,
+                   return_value={'source': 'documentation', 'rows': [source]}):
+            state, answer = await self.investigate('Explicá la regla 31302')
+        self.assertEqual(state, 'done')
+        self.assertIn('[D31302]', answer)
+        self.assertNotIn('citation_id:', answer)
+        self.assertEqual(self.llm.await_count, 2)
+
+    def test_unretrieved_labeled_citation_is_not_normalized(self):
+        self.assertEqual(fibot.normalize_document_citations('[citation_id: Dfalsa]', {'D31302'}),
+                         '[citation_id: Dfalsa]')
+
     async def test_document_answer_with_fake_numeric_reference_is_not_published(self):
         self.llm.side_effect = [({'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'doc', 'type': 'function',
             'function': {'name': 'buscar_documentacion', 'arguments': '{"question":"log_alert_level email_alert_level"}'}}]}, {'tokens': 100}),

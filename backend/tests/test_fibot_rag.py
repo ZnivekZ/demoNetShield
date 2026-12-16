@@ -117,6 +117,30 @@ class RetrievalSafety(IsolatedAsyncioTestCase):
         self.assertIn('8.3', result['notice'])
         self.assertIn('otras versiones', result['notice'])
 
+    async def test_rule_definition_includes_parent_from_same_document(self):
+        metadata = {'titulo': 'Reglas predeterminadas: 0260-nginx_rules.xml', 'producto': 'wazuh',
+                    'version_producto': '4.14.11', 'referencia_origen': 'Wazuh 4.14.11'}
+        child = {'id': 'child', 'document_id': 'doc-0260', 'generation': 'gen', 'position': 2,
+                 'section': 'Nginx / Regla 31302: Nginx warning message.',
+                 'content': 'ID exacto: `31302`. <if_sid>31300</if_sid>', 'metadata': metadata, 'score': 1.0}
+        parent = {'id': 'parent', 'document_id': 'doc-0260', 'generation': 'gen', 'position': 1,
+                  'section': 'Nginx / Regla 31300: Nginx messages grouped.',
+                  'content': 'ID exacto: `31300`. <decoded_as>nginx-errorlog</decoded_as>', 'metadata': metadata}
+        async def fake_rows(sql, **params):
+            if sql.startswith('SELECT c.id FROM'):
+                return [{'id': 'child'}]
+            if 'ts_rank_cd' in sql:
+                return [child]
+            if 'parent_section' in params:
+                return [parent] if params['parent_section'] == '% / Regla 31300:%' else []
+            return []
+        self.enterContext(patch.object(rag, 'get_settings', return_value=SimpleNamespace(rag_context_tokens=2800)))
+        self.enterContext(patch.object(rag.cloudflare, 'embed', new_callable=AsyncMock,
+                                side_effect=ValueError('sin cuota')))
+        self.enterContext(patch.object(rag, 'rows', side_effect=fake_rows))
+        result = await rag.search('Qué detecta la regla 31302', product='wazuh')
+        self.assertEqual([row['section'] for row in result['rows']], [child['section'], parent['section']])
+
 
 class CloudflareToolContinuation(IsolatedAsyncioTestCase):
     async def test_tool_result_is_sent_as_text_without_tool_messages(self):

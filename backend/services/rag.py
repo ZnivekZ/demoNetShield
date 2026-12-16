@@ -262,6 +262,19 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
         append(candidates[key])
         if len(selected) >= limit:
             break
+    requested_rule_ids = re.findall(r"\b(?:regla|rule)\s*#?\s*(\d{3,7})\b", question, re.I)
+    for item in picked[:2]:
+        if not any(f"Regla {rule_id}:" in item["section"] for rule_id in requested_rule_ids):
+            continue
+        parent_ids = re.findall(r"<if_sid>\s*(.*?)\s*</if_sid>", item["content"], re.S)
+        for parent_id in re.findall(r"\d+", " ".join(parent_ids))[:2]:
+            parents = await rows("SELECT " + fields + where +
+                " AND c.document_id=:doc AND c.section LIKE :parent_section ORDER BY c.position LIMIT 1",
+                **params, doc=item["document_id"], parent_section=f"% / Regla {parent_id}:%")
+            for parent in parents:
+                append(parent)
+            if len(selected) >= limit + 2:
+                break
     # A small, explicit neighbor allowance restores continuity without consuming
     # the context budget or replacing higher-ranked sources from other documents.
     for item in picked[:2]:

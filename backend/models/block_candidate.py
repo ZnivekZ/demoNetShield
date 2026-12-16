@@ -137,7 +137,10 @@ class CandidateObservation(Base):
     log = Column(Text, nullable=False, default="")
     ref = Column(String(160), nullable=False)
 
-    __table_args__ = (Index("ix_candidate_observations_ip_at", "ip", "at"),)
+    __table_args__ = (
+        Index("ix_candidate_observations_ip_at", "ip", "at"),
+        Index("ix_candidate_observations_day_ip_at", "day", "ip", "at"),
+    )
 
 
 class CandidateScanLease(Base):

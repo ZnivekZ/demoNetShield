@@ -145,6 +145,11 @@ async def init_db() -> None:
                 if "base_key" not in columns:
                     sync_conn.execute(text("ALTER TABLE candidate_evaluations ADD COLUMN base_key VARCHAR(64)"))
                     sync_conn.execute(text("CREATE INDEX IF NOT EXISTS ix_candidate_evaluations_base_key ON candidate_evaluations (base_key)"))
+            if "candidate_observations" in inspector.get_table_names():
+                sync_conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_candidate_observations_day_ip_at "
+                    "ON candidate_observations (day, ip, at)"
+                ))
 
         await conn.run_sync(_migrate)
 

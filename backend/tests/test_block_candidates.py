@@ -11,11 +11,12 @@ import httpx
 
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-for-candidates-32-chars-long")
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from database import Base
-from models.block_candidate import BlockCandidate, CandidateConfig, CandidateEvaluation, CandidateMissingOrigin, CandidateRule
+from models.block_candidate import (BlockCandidate, CandidateConfig, CandidateEvaluation,
+                                    CandidateMissingOrigin, CandidateObservation, CandidateRule, CandidateScanLease)
 from routers import block_candidates as candidate_router
 from services import block_candidate_service as service
 
@@ -230,12 +231,12 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
             cfg.cursor_at = t0 - timedelta(minutes=5)
             await db.commit()
 
-        # Pass 1: cold start -> full refresh
+        # Pass 1: first run -> full refresh
         with patch.object(service, "utc_now", return_value=t0), \
              patch.object(service, "fetch_events", new=AsyncMock(return_value=(attacker_events + [old_idle], [], []))):
             r1 = await service.scan(date(2026, 12, 16), scheduled=True)
         self.assertEqual(r1["refresh_mode"], "full")
-        self.assertEqual(r1["refresh_reason"], "cold_start")
+        self.assertEqual(r1["refresh_reason"], "first_run")
         self.assertEqual(r1["refresh_ips"], 2)
         for metric in ("fetch_ms", "persist_ms", "evaluate_ms", "ai_ms", "refresh_ms", "total_ms",
                        "new_observations", "persist_ips", "refresh_ips", "refresh_rows_loaded"):
@@ -472,3 +473,198 @@ class CandidatePipelineTests(unittest.IsolatedAsyncioTestCase):
             delay3 = await service.scheduler_step()
         self.assertEqual(delay3, 15.0)
         mocked_scan.assert_not_awaited()
+
+    async def test_private_ips_skip_observation_reads_and_window_limits_rows_loaded(self):
+        t0 = datetime(2026, 12, 16, 14, 0)  # 11:00 ART
+        await service.seed()
+        async with self.sessions() as db:
+            cfg = await db.get(CandidateConfig, 1)
+            cfg.cursor_at = t0 - timedelta(minutes=5)
+            await db.commit()
+
+        # 10 alerts for a private IP + 10 old alerts (3h ago) and 2 recent alerts for a public IP
+        priv_events = [
+            service.Event(f"p-{i}", "10.2.0.5", t0 - timedelta(minutes=i), "001", "lan", "alerts",
+                          "5710", 5, "sshd Failed password", [], f"sshd[{100+i}] Failed password from 10.2.0.5")
+            for i in range(10)
+        ]
+        pub_old = [
+            service.Event(f"old-{i}", "45.33.32.77", t0 - timedelta(hours=3, minutes=i), "001", "srv", "alerts",
+                          "5710", 5, "sshd Failed password", [], f"sshd[{200+i}] Failed password from 45.33.32.77")
+            for i in range(10)
+        ]
+        pub_recent = [
+            service.Event("rec-1", "45.33.32.77", t0 - timedelta(minutes=2), "001", "srv", "alerts",
+                          "5710", 5, "sshd Failed password", [], "sshd[301] Failed password from 45.33.32.77"),
+            service.Event("rec-2", "45.33.32.77", t0 - timedelta(minutes=1), "001", "srv", "alerts",
+                          "5710", 5, "sshd Failed password", [], "sshd[302] Failed password from 45.33.32.77"),
+        ]
+        with patch.object(service, "utc_now", return_value=t0), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=(priv_events + pub_old + pub_recent, [], []))):
+            r1 = await service.scan(date(2026, 12, 16), scheduled=True)
+        # Fresh IPs on first pass read 0 rows from DB (private skipped early, fresh public evaluated in memory)
+        self.assertEqual(r1["refresh_rows_loaded"], 0)
+        async with self.sessions() as db:
+            priv = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "10.2.0.5"))
+            pub = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "45.33.32.77"))
+            self.assertEqual(priv.status, "excluida")
+            self.assertEqual(priv.observed_count, 10)
+            self.assertEqual(pub.status, "bajo_umbral")
+            self.assertEqual(pub.observed_count, 12)
+            self.assertEqual(pub.attempt_count, 2)
+
+        # Next pass 1 min later with 1 new recent alert for public IP and 1 for private IP:
+        # must load ONLY the 3 rows inside the 10-min window for 45.33.32.77 (not all 13) and 0 for 10.2.0.5!
+        t1 = t0 + timedelta(minutes=1)
+        next_events = [
+            service.Event("p-new", "10.2.0.5", t1 - timedelta(seconds=10), "001", "lan", "alerts",
+                          "5710", 5, "sshd Failed password", [], "sshd[999] Failed password from 10.2.0.5"),
+            service.Event("rec-3", "45.33.32.77", t1 - timedelta(seconds=5), "001", "srv", "alerts",
+                          "5710", 5, "sshd Failed password", [], "sshd[303] Failed password from 45.33.32.77"),
+        ]
+        with patch.object(service, "utc_now", return_value=t1), \
+             patch.object(service, "fetch_events", new=AsyncMock(return_value=(next_events, [], []))):
+            r2 = await service.scan(date(2026, 12, 16), scheduled=True)
+        self.assertEqual(r2["refresh_mode"], "incremental")
+        self.assertEqual(r2["refresh_rows_loaded"], 3)
+        async with self.sessions() as db:
+            pub = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "45.33.32.77"))
+            self.assertEqual(pub.observed_count, 13)
+            self.assertEqual(pub.attempt_count, 3)
+
+    async def test_restart_resumes_incremental_and_unexclude_backlog_legacy_match_full(self):
+        t0 = datetime(2026, 12, 16, 14, 0)
+        e_init = [
+            service.Event("e-1", "45.33.32.88", t0 - timedelta(hours=2), "001", "srv", "alerts",
+                          "1001", 3, "benign", [], "benign log from 45.33.32.88"),
+            service.Event("e-2", "45.33.32.89", t0 - timedelta(hours=1), "001", "srv", "alerts",
+                          "5710", 5, "sshd Failed password", [], "sshd[11] Failed password from 45.33.32.89"),
+        ]
+        # Backlog alert arriving 40 min old (outside 10-min window) for an IP previously sin_regla
+        e_backlog = [
+            service.Event("e-back", "45.33.32.88", t0 - timedelta(minutes=30), "001", "srv", "alerts",
+                          "5710", 5, "sshd Failed password", [], "sshd[12] Failed password from 45.33.32.88"),
+        ]
+
+        async def run_edge_scenario(incremental_flag: bool):
+            eng = create_async_engine("sqlite+aiosqlite:///:memory:")
+            async with eng.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            factory = async_sessionmaker(eng, expire_on_commit=False)
+            prev_factory = service.async_session_factory
+            service.async_session_factory = factory
+            try:
+                await service.seed()
+                async with factory() as db:
+                    cfg = await db.get(CandidateConfig, 1)
+                    cfg.cursor_at = t0 - timedelta(minutes=5)
+                    cfg.excluded_ips_json = json.dumps(["45.33.32.89/32"])
+                    # Also seed a legacy_coverage row with 0 observations
+                    db.add(BlockCandidate(
+                        day="2026-12-16", ip="45.33.32.99", first_seen=t0 - timedelta(hours=3),
+                        last_seen=t0 - timedelta(hours=3), decided_at=t0 - timedelta(hours=3),
+                        decision_source="automatic", legacy_coverage=True, observed_count=0,
+                    ))
+                    await db.commit()
+
+                with patch.object(service, "_incremental_refresh_enabled", return_value=incremental_flag), \
+                     patch.object(service, "utc_now", return_value=t0), \
+                     patch.object(service, "fetch_events", new=AsyncMock(return_value=(e_init, [], []))):
+                    r1 = await service.scan(date(2026, 12, 16), scheduled=True)
+
+                # Simulate backend process restart (new boot ID) + backlog alert outside 10-min window
+                t1 = t0 + timedelta(minutes=2)
+                with patch.object(service, "_PROCESS_BOOT_ID", "new-boot-after-restart"), \
+                     patch.object(service, "_incremental_refresh_enabled", return_value=incremental_flag), \
+                     patch.object(service, "utc_now", return_value=t1), \
+                     patch.object(service, "fetch_events", new=AsyncMock(return_value=(e_backlog, [], []))):
+                    r2 = await service.scan(date(2026, 12, 16), scheduled=True)
+
+                # Un-exclude 45.33.32.89 -> config_changed must re-read full history and set bajo_umbral
+                async with factory() as db:
+                    cfg = await db.get(CandidateConfig, 1)
+                    cfg.excluded_ips_json = "[]"
+                    await db.commit()
+                t2 = t1 + timedelta(minutes=2)
+                with patch.object(service, "_incremental_refresh_enabled", return_value=incremental_flag), \
+                     patch.object(service, "utc_now", return_value=t2), \
+                     patch.object(service, "fetch_events", new=AsyncMock(return_value=([], [], []))):
+                    r3 = await service.scan(date(2026, 12, 16), scheduled=True)
+
+                async with factory() as db:
+                    rows = (await db.scalars(
+                        select(BlockCandidate).order_by(BlockCandidate.day, BlockCandidate.ip)
+                    )).all()
+                    snap = [
+                        (r.day, r.ip, r.status, r.status_reason, r.observed_count, r.max_level, r.first_seen, r.last_seen)
+                        for r in rows
+                    ]
+                return (r1, r2, r3), snap
+            finally:
+                service.async_session_factory = prev_factory
+                await eng.dispose()
+
+        (_, inc_r2, inc_r3), inc_snap = await run_edge_scenario(True)
+        (_, _, _), full_snap = await run_edge_scenario(False)
+        self.assertEqual(inc_snap, full_snap)
+        # Process restart stayed incremental (no 5-min cold_start full)
+        self.assertEqual(inc_r2["refresh_mode"], "incremental")
+        self.assertEqual(inc_r3["refresh_reason"], "config_changed")
+        by_ip = {ip: status for _, ip, status, *_ in inc_snap}
+        self.assertEqual(by_ip["45.33.32.88"], "bajo_umbral")
+        self.assertEqual(by_ip["45.33.32.89"], "bajo_umbral")
+        self.assertEqual(by_ip["45.33.32.99"], "sin_evaluar")
+
+    async def test_composite_index_used_by_sqlite_query_planner(self):
+        async with self.engine.connect() as conn:
+            plan_window = (await conn.execute(text(
+                "EXPLAIN QUERY PLAN SELECT * FROM candidate_observations "
+                "WHERE day = '2026-12-16' AND ip = '45.33.0.1' "
+                "AND at >= '2026-12-16 13:55:00' AND at <= '2026-12-16 14:05:00' ORDER BY at"
+            ))).fetchall()
+            plan_full = (await conn.execute(text(
+                "EXPLAIN QUERY PLAN SELECT * FROM candidate_observations "
+                "WHERE day = '2026-12-16' AND ip = '45.33.0.1' ORDER BY at"
+            ))).fetchall()
+        self.assertTrue(any("ix_candidate_observations_day_ip_at" in str(r) for r in plan_window), plan_window)
+        self.assertTrue(any("ix_candidate_observations_day_ip_at" in str(r) for r in plan_full), plan_full)
+        self.assertFalse(any("TEMP B-TREE" in str(r) for r in plan_window), plan_window)
+
+    async def test_reconcile_recent_day_processes_in_one_hour_slices_and_lease_is_3_min(self):
+        await service.seed()
+        now = datetime(2026, 12, 16, 15, 0)
+        # Check lease TTL is 3 minutes
+        with patch.object(service, "utc_now", return_value=now):
+            async with self.sessions() as db:
+                lease = await db.get(CandidateScanLease, 1)
+                lease.expires_at = now - timedelta(seconds=1)
+                await db.commit()
+            owner = await service.acquire_scan_lease()
+            async with self.sessions() as db:
+                lease = await db.get(CandidateScanLease, 1)
+                self.assertEqual(lease.expires_at, now + timedelta(minutes=3))
+            await service.release_scan_lease(owner)
+
+        calls: list[tuple[datetime, datetime]] = []
+
+        async def fake_fetch(start: datetime, end: datetime, _include_archives: bool):
+            calls.append((start, end))
+            # Emit 1 late alert on the 2nd slice
+            if len(calls) == 2:
+                ev = service.Event("late-1", "45.33.32.42", end - timedelta(minutes=5), "001", "srv",
+                                   "alerts", "5710", 5, "sshd Failed password", [],
+                                   "sshd[404] Failed password from 45.33.32.42")
+                return [ev], [], []
+            return [], [], []
+
+        with patch.object(service, "utc_now", return_value=now), \
+             patch.object(service, "fetch_events", side_effect=fake_fetch):
+            res = await service.reconcile_recent_day(date(2026, 12, 16), hours=24)
+
+        self.assertEqual(res["slices"], 24)
+        self.assertEqual(len(calls), 24)
+        self.assertEqual(res["new_observations"], 1)
+        async with self.sessions() as db:
+            cand = await db.scalar(select(BlockCandidate).where(BlockCandidate.ip == "45.33.32.42"))
+            self.assertIsNotNone(cand)
+            self.assertEqual(cand.status, "bajo_umbral")

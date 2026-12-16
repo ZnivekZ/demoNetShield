@@ -756,7 +756,28 @@ async def investigate(prompt, agents, anchor, history, step, save_result):
             if invalid:
                 return "partial", "No pude verificar la respuesta: contenía referencias documentales no recuperadas."
             if documentation_searched and not cited:
-                return "partial", "No pude responder con fuentes verificables. La respuesta no señaló extractos documentales válidos; revisá los documentos disponibles."
+                if current_citations:
+                    await step("Corrección de cita documental", {"citas_disponibles": sorted(current_citations)})
+                    retry_messages = [*messages, {"role": "assistant", "content": content},
+                                      {"role": "user", "content":
+                                       "Reformulá tu respuesta usando solo los extractos documentales recuperados. "
+                                       "Citá cada afirmación técnica con su citation_id exacto entre corchetes; "
+                                       "si la evidencia no alcanza, decilo. IDs disponibles: "
+                                       + ", ".join(sorted(current_citations))}]
+                    try:
+                        corrected, corrected_usage = await model_call(
+                            {"messages": retry_messages, "reasoning_effort": "low", "max_completion_tokens": 450},
+                            "Solicitud de cita documental", "Respuesta con cita documental")
+                    except TurnLimit as exc:
+                        return "partial", str(exc)
+                    corrected_content = corrected.get("content") or ""
+                    corrected_citations = set(re.findall(r"\[(D[a-zA-Z0-9_-]+)\]", corrected_content))
+                    if corrected_citations and corrected_citations <= current_citations:
+                        content, cited, usage = corrected_content, corrected_citations, corrected_usage
+                    else:
+                        return "partial", "No pude responder con fuentes verificables. La respuesta no señaló extractos documentales válidos; revisá los documentos disponibles."
+                else:
+                    return "partial", "No pude responder con fuentes verificables. La respuesta no señaló extractos documentales válidos; revisá los documentos disponibles."
             reused = [historical_sources[key] for key in sorted(cited - current_citations) if key in historical_sources]
             if reused:
                 await save_result({"source": "documentation", "rows": reused, "retrieval": "history",

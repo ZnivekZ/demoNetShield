@@ -206,13 +206,28 @@ class RAGChat(IsolatedAsyncioTestCase):
     async def test_document_answer_without_citation_is_marked_partial(self):
         self.llm.side_effect = [({'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'doc', 'type': 'function',
             'function': {'name': 'buscar_documentacion', 'arguments': '{"question":"Wazuh logs"}'}}]}, {'tokens': 100}),
-            ({'role': 'assistant', 'content': 'Respuesta que olvidó citar.'}, {'tokens': 100})]
+            ({'role': 'assistant', 'content': 'Respuesta que olvidó citar.'}, {'tokens': 100}),
+            ({'role': 'assistant', 'content': 'Todavía no citó.'}, {'tokens': 100})]
         with patch('services.rag.search', new_callable=AsyncMock,
                    return_value={'source': 'documentation', 'rows': [{'citation_id': 'D1234', 'excerpt': 'Prueba'}]}):
             state, answer = await self.investigate('Cómo configurar Wazuh')
         self.assertEqual(state, 'partial')
         self.assertIn('no señaló', answer)
         self.assertNotIn('Respuesta que olvidó citar', answer)
+
+    async def test_document_answer_recovers_when_retry_cites_retrieved_rule(self):
+        source = {'citation_id': 'D31302', 'excerpt': 'Regla 31302: Nginx warning message.',
+                  'title': 'Reglas predeterminadas: 0260-nginx_rules.xml'}
+        self.llm.side_effect = [({'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'doc', 'type': 'function',
+            'function': {'name': 'buscar_documentacion', 'arguments': '{"question":"regla 31302"}'}}]}, {'tokens': 100}),
+            ({'role': 'assistant', 'content': 'Es una advertencia de Nginx.'}, {'tokens': 100}),
+            ({'role': 'assistant', 'content': 'La regla 31302 identifica un mensaje de advertencia de Nginx [D31302].'}, {'tokens': 100})]
+        with patch('services.rag.search', new_callable=AsyncMock,
+                   return_value={'source': 'documentation', 'rows': [source]}):
+            state, answer = await self.investigate('wazuh lanzó la alerta regla 31302, explicala')
+        self.assertEqual(state, 'done')
+        self.assertIn('[D31302]', answer)
+        self.assertEqual(self.llm.await_count, 3)
 
     async def test_document_answer_with_fake_numeric_reference_is_not_published(self):
         self.llm.side_effect = [({'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'doc', 'type': 'function',

@@ -206,12 +206,18 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
         AND (CAST(:topic AS text) IS NULL OR d.metadata->>'tema'=:topic) """
     fields = "c.id,c.document_id,c.section,c.content,c.position,d.metadata,c.generation"
     has_sources = await rows("SELECT c.id" + where + " LIMIT 1", **params)
-    filter_notice = None
+    notices = []
     if not has_sources and topic is not None:
         params["topic"] = None
         has_sources = await rows("SELECT c.id" + where + " LIMIT 1", **params)
         if has_sources:
-            filter_notice = "No hubo coincidencias con el tema solicitado; se amplió la búsqueda a todos los temas."
+            notices.append("No hubo coincidencias con el tema solicitado; se amplió la búsqueda a todos los temas.")
+    if not has_sources and version is not None:
+        params["version"] = None
+        params["topic"] = None
+        has_sources = await rows("SELECT c.id" + where + " LIMIT 1", **params)
+        if has_sources:
+            notices.append(f"No hay documentos publicados para la versión {version}; se buscaron otras versiones. Verificá su aplicabilidad al sistema consultado.")
     if not has_sources:
         return {"source": "documentation", "rows": [], "retrieval": "none", "question": question,
                 "notice": "No hay documentos publicados con estos filtros. Probá sin versión o tema si no se conocen.", "total_documents": 0}
@@ -267,5 +273,5 @@ async def search(question: str, product=None, version=None, limit=5, topic=None)
                 break
             append(neighbor)
     return {"source": "documentation", "rows": selected, "retrieval": "textual" if warning else "hybrid",
-            "notice": " ".join(part for part in (filter_notice, warning) if part) or None,
+            "notice": " ".join([*notices, *([warning] if warning else [])]) or None,
             "question": question, "total_documents": len(selected)}

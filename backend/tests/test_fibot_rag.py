@@ -94,6 +94,47 @@ class RetrievalSafety(IsolatedAsyncioTestCase):
         result = await rag.search('Qué controla <log_alert_level>')
         self.assertEqual(result['rows'], [])
 
+    async def test_unavailable_version_is_relaxed_with_explicit_notice(self):
+        excerpt = {'id': 'rule-31302', 'document_id': 'doc-0260', 'generation': 'gen',
+                   'section': 'Reglas / Regla 31302: Nginx warning message.',
+                   'content': 'ID exacto: `31302`. Nivel: `3`.', 'position': 1,
+                   'metadata': {'titulo': 'Reglas predeterminadas', 'producto': 'wazuh',
+                                'version_producto': '4.14.11', 'referencia_origen': 'Wazuh 4.14.11'}, 'score': 1.0}
+        lookups = []
+        async def fake_rows(sql, **params):
+            if sql.startswith('SELECT c.id FROM'):
+                lookups.append((params['topic'], params['version']))
+                return [{'id': 'rule-31302'}] if params['version'] is None else []
+            return [excerpt] if 'ts_rank_cd' in sql else []
+        self.enterContext(patch.object(rag, 'get_settings', return_value=SimpleNamespace(rag_context_tokens=2800)))
+        self.enterContext(patch.object(rag.cloudflare, 'embed', new_callable=AsyncMock,
+                                side_effect=ValueError('sin cuota')))
+        self.enterContext(patch.object(rag, 'rows', side_effect=fake_rows))
+        result = await rag.search('Regla 31302 Wazuh', product='wazuh', version='8.3',
+                                  topic='reglas de detección')
+        self.assertEqual(lookups, [('reglas de detección', '8.3'), (None, '8.3'), (None, None)])
+        self.assertEqual(result['rows'][0]['section'], excerpt['section'])
+        self.assertIn('8.3', result['notice'])
+        self.assertIn('otras versiones', result['notice'])
+
+
+class CloudflareToolContinuation(IsolatedAsyncioTestCase):
+    async def test_tool_result_is_sent_as_text_without_tool_messages(self):
+        response = {'choices': [{'message': {'role': 'assistant', 'content': 'Respuesta [D31302].'},
+                                 'finish_reason': 'stop'}], 'usage': {'total_tokens': 50}}
+        with patch.object(cf, 'request', new_callable=AsyncMock, return_value=response) as send:
+            reply, _ = await cf.chat({'model': '@cf/openai/gpt-oss-20b', 'max_completion_tokens': 100,
+                'messages': [{'role': 'system', 'content': 'Citá fuentes.'},
+                             {'role': 'user', 'content': '¿Qué detecta 31302?'},
+                             {'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'call'}]},
+                             {'role': 'tool', 'tool_call_id': 'call', 'content': '{"citation_id":"D31302"}'}],
+                'tools': [{'type': 'function'}], 'tool_choice': 'auto'})
+        sent = send.await_args.args[1]
+        self.assertEqual([m['role'] for m in sent['messages']], ['system', 'user'])
+        self.assertIn('D31302', sent['messages'][1]['content'])
+        self.assertNotIn('tools', sent)
+        self.assertEqual(reply['content'], 'Respuesta [D31302].')
+
 
 class Cloudflare(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

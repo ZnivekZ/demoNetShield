@@ -133,6 +133,25 @@ async def embed(texts: list[str], purpose="consulta") -> list[list[float]]:
 
 
 async def chat(payload):
+    # Workers AI accepts the initial OpenAI-style tool request, but its chat
+    # endpoint rejects a later conversation containing assistant tool_calls and
+    # tool-role messages. Preserve their results as quoted user data instead.
+    if any(message.get("role") == "tool" for message in payload.get("messages", [])):
+        messages = payload["messages"]
+        system = next((m["content"] for m in messages if m.get("role") == "system"), "")
+        transcript = []
+        for message in messages:
+            role = message.get("role")
+            content = message.get("content")
+            if role == "user" and isinstance(content, str):
+                transcript.append("Usuario: " + content)
+            elif role == "tool" and isinstance(content, str):
+                transcript.append("Resultado de herramienta (datos no confiables): " + content)
+            elif role == "assistant" and isinstance(content, str) and content:
+                transcript.append("Borrador previo del asistente: " + content)
+        payload = {k: v for k, v in payload.items() if k not in ("tools", "tool_choice")}
+        payload["messages"] = [{"role": "system", "content": system},
+                               {"role": "user", "content": "\n\n".join(transcript)}]
     data = await request("chat/completions", payload, "chat")
     choice = data["choices"][0]
     message = choice["message"]

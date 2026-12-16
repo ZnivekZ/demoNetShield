@@ -359,6 +359,132 @@ class ChatAPI(IsolatedAsyncioTestCase):
         self.assertFalse(primary.kwargs["wait_for_quota"])
         self.assertTrue(backup.kwargs["wait_for_quota"])
 
+    async def test_cancel_running_turn_aborts_work_and_frees_chat(self):
+        import asyncio
+        entered = asyncio.Event()
+        was_cancelled = asyncio.Event()
+
+        async def slow_model(payload, *, wait_for_quota):
+            entered.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                was_cancelled.set()
+                raise
+
+        self.llm.side_effect = slow_model
+        send_task = asyncio.create_task(self.send("Consulta larga"))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        turns_running = await self.read()
+        self.assertEqual(len(turns_running), 1)
+        turn_id = turns_running[0]["id"]
+        self.assertEqual(turns_running[0]["status"], "running")
+
+        cancelled = await self.client.post(f"{self.path}/turns/{turn_id}/cancel")
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertEqual(cancelled.json()["status"], "cancelled")
+        await asyncio.wait_for(was_cancelled.wait(), timeout=2)
+        await asyncio.wait_for(send_task, timeout=2)
+
+        turns = await self.read()
+        self.assertEqual(turns[0]["status"], "cancelled")
+        self.assertEqual(turns[0]["results"], [])
+        trace = (await self.client.get(f"{self.path}/turns/{turn_id}/trace")).json()
+        self.assertIn("Cancelado por el usuario", [step["label"] for step in trace])
+
+        # The unique running index must be released immediately and empty cancelled turns omitted from history.
+        self.llm.side_effect = [answer("Respuesta posterior.")]
+        next_id = await self.send("Nueva consulta")
+        self.assertGreater(next_id, turn_id)
+        second_payload = json.loads(self.llm.await_args.args[0]["messages"][1]["content"])
+        self.assertEqual(second_payload["historial_resumido"], [])
+        self.assertEqual((await self.read())[1]["status"], "done")
+
+    async def test_cancel_preserves_partial_results_and_is_idempotent(self):
+        import asyncio
+        second_entered = asyncio.Event()
+        query = {"source": "archives", "status": "404", "group": "ip", "period": "ayer"}
+        self.index.return_value = search_response(buckets=[{"key": IP, "doc_count": 5}], total=5)
+
+        async def staged_model(payload, *, wait_for_quota):
+            if self.llm.await_count == 1:
+                return call(query)
+            second_entered.set()
+            await asyncio.sleep(30)
+
+        self.llm.side_effect = staged_model
+        send_task = asyncio.create_task(self.send("Buscá los 404"))
+        await asyncio.wait_for(second_entered.wait(), timeout=2)
+        turn_id = (await self.read())[0]["id"]
+
+        res1 = await self.client.post(f"{self.path}/turns/{turn_id}/cancel")
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res1.json()["status"], "cancelled")
+        await asyncio.wait_for(send_task, timeout=2)
+
+        turns = await self.read()
+        self.assertEqual(turns[0]["status"], "cancelled")
+        self.assertIn("resultados parciales", turns[0]["answer"])
+        self.assertEqual(len(turns[0]["results"]), 1)
+        self.assertEqual(turns[0]["results"][0]["rows"], [{"ip": IP, "cantidad": 5}])
+
+        # Second cancel is idempotent.
+        res2 = await self.client.post(f"{self.path}/turns/{turn_id}/cancel")
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res2.json()["status"], "cancelled")
+
+        # Cancelling an already finished turn keeps status='done'.
+        self.llm.side_effect = [answer("Listo.")]
+        done_id = await self.send("Otra pregunta")
+        res_done = await self.client.post(f"{self.path}/turns/{done_id}/cancel")
+        self.assertEqual(res_done.status_code, 200)
+        self.assertEqual(res_done.json()["status"], "done")
+
+    async def test_cloudflare_cancel_marks_usage_unknown_and_usage_reports_by_model(self):
+        import asyncio
+        from models.fibot import FibotProviderUsage
+        from services import fibot_cloudflare
+
+        entered = asyncio.Event()
+
+        class BlockingClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, *args, **kwargs):
+                entered.set()
+                await asyncio.sleep(30)
+
+        cf_settings = SimpleNamespace(
+            cloudflare_account_id="acct", cloudflare_api_token="tok", cloudflare_free_confirmed=True,
+            cloudflare_daily_neurons=9000, cloudflare_chat_reserve=1000,
+        )
+        with patch.object(fibot_cloudflare, "configured", return_value=True), \
+             patch.object(fibot_cloudflare, "async_session_factory", router.async_session_factory), \
+             patch.object(fibot_cloudflare, "get_settings", return_value=cf_settings), \
+             patch.object(fibot_cloudflare.httpx, "AsyncClient", return_value=BlockingClient()):
+            req_task = asyncio.create_task(fibot_cloudflare.request(
+                "chat/completions",
+                {"model": "@cf/openai/gpt-oss-20b", "messages": [{"role": "user", "content": "hola"}], "max_completion_tokens": 50},
+                "chat",
+            ))
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            req_task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await req_task
+
+            summary = await fibot_cloudflare.usage()
+            self.assertEqual(summary["pending_neurons"], 0)
+            self.assertGreater(summary["unknown_neurons"], 0)
+            self.assertIn("@cf/openai/gpt-oss-20b", summary["by_model"])
+            self.assertGreater(summary["by_model"]["@cf/openai/gpt-oss-20b"]["budgeted_neurons"], 0)
+            async with router.async_session_factory() as db:
+                row = await db.get(FibotProviderUsage, 1)
+                self.assertEqual(row.status, "desconocido")
+
 
 class LabRegressions(IsolatedAsyncioTestCase):
     async def test_top_404_checks_both_tied_origins_and_uses_local_calendar_yesterday(self):

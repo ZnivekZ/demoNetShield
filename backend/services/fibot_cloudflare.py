@@ -30,6 +30,14 @@ def configured():
     return bool(s.cloudflare_account_id and s.cloudflare_api_token and s.cloudflare_free_confirmed)
 
 
+async def _mark_unknown(record_id: int) -> None:
+    async with async_session_factory() as db:
+        record = await db.get(FibotProviderUsage, record_id)
+        if record is not None:
+            record.status = "desconocido"
+            await db.commit()
+
+
 async def usage():
     day = datetime.now(timezone.utc).date().isoformat()
     async with async_session_factory() as db:
@@ -39,12 +47,19 @@ async def usage():
     calculated = sum(row.calculated_neurons or 0 for row in rows if row.status == "completado")
     pending = sum(row.reserved_neurons for row in rows if row.status == "reservado")
     unknown = sum(row.reserved_neurons for row in rows if row.status not in {"completado", "reservado"})
+    by_model: dict[str, dict[str, float]] = {}
+    for row in rows:
+        entry = by_model.setdefault(row.model, {"budgeted_neurons": 0.0, "calculated_neurons": 0.0})
+        entry["budgeted_neurons"] += max(row.reserved_neurons, row.calculated_neurons or 0)
+        if row.status == "completado" and row.calculated_neurons is not None:
+            entry["calculated_neurons"] += row.calculated_neurons
     limit = min(10000, max(0, get_settings().cloudflare_daily_neurons))
     return {"day_utc": day, "reserved_neurons": spent, "budgeted_neurons": budgeted,
             "calculated_neurons": calculated,
             "pending_neurons": pending, "unknown_neurons": unknown, "limit": limit,
             "free_allocation_neurons": 10000, "chat_reserve_neurons": max(0, get_settings().cloudflare_chat_reserve),
             "remaining_estimated": max(0, limit - budgeted), "estimated": True,
+            "by_model": by_model,
             "resets_at_utc": (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat() + "T00:00:00Z",
             "configured": configured(), "note": "Reserva local conservadora; no incluye otras aplicaciones de la cuenta."}
 
@@ -97,11 +112,11 @@ async def request(endpoint: str, payload: dict, purpose: str):
                         headers={"Authorization": f"Bearer {s.cloudflare_api_token}"}, json=payload)
                     response.raise_for_status()
                     data = response.json()
+            except asyncio.CancelledError:
+                await asyncio.shield(_mark_unknown(record_id))
+                raise
             except Exception as exc:
-                async with async_session_factory() as db:
-                    record = await db.get(FibotProviderUsage, record_id)
-                    record.status = "desconocido"
-                    await db.commit()
+                await _mark_unknown(record_id)
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
                     raise QuotaUnavailable("Cloudflare alcanzó su cuota. Reintentá más tarde.") from exc
                 raise

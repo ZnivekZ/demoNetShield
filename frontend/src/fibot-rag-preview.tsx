@@ -37,8 +37,23 @@ api.defaults.adapter = async config => {
   const method = config.method || 'get';
   const body = config.data ? JSON.parse(config.data) : {};
   let data: unknown = [];
-  if (path === '/fibot/quota') data = {configured: true, groq_configured: false, turn_budget: 18000, models: [],
-    rag: {available: true, documents: 1}};
+  if (path === '/fibot/quota') data = {
+    configured: true, groq_configured: true, auto_model: true, turn_budget: 18000,
+    models: [
+      {model: 'openai/gpt-oss-20b', limit_24h_configured: 200000, used_24h_local: 32000, remaining_24h_estimated: 168000},
+      {model: 'openai/gpt-oss-120b', limit_24h_configured: 200000, used_24h_local: 76000, remaining_24h_estimated: 124000},
+    ],
+    cloudflare: {
+      configured: true, limit: 9000, free_allocation_neurons: 10000, chat_reserve_neurons: 3000,
+      reserved_neurons: 1260, budgeted_neurons: 1260, calculated_neurons: 1210, pending_neurons: 0, unknown_neurons: 0,
+      remaining_estimated: 7740, resets_at_utc: '2026-11-26T00:00:00Z',
+      by_model: {
+        '@cf/openai/gpt-oss-20b': {budgeted_neurons: 310, calculated_neurons: 290},
+        '@cf/openai/gpt-oss-120b': {budgeted_neurons: 950, calculated_neurons: 920},
+      },
+    },
+    rag: {available: true, documents: 1},
+  };
   else if (path === '/wazuh/agents') data = {data: []};
   else if (path === '/fibot/chats') data = [{id: 1, title: 'Consulta documental de ejemplo'}];
   else if (path === '/fibot/chats/1') data = [turn];

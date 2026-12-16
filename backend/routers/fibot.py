@@ -30,6 +30,14 @@ from services.wazuh_service import get_wazuh_service
 router = APIRouter(prefix="/api/fibot", tags=["Fibot"])
 Actor = Annotated[User, Depends(get_current_user)]
 AgentID = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,10}$")]
+_active_turns: dict[int, asyncio.Task] = {}
+_cancel_requested: set[int] = set()
+CANCELLED_ANSWER = "Respuesta cancelada por el usuario."
+CANCELLED_PARTIAL_ANSWER = "Respuesta cancelada por el usuario. Se conservaron los resultados parciales obtenidos."
+
+
+def _cancelled_answer(has_results: bool) -> str:
+    return CANCELLED_PARTIAL_ANSWER if has_results else CANCELLED_ANSWER
 
 
 class Scope(BaseModel):
@@ -292,17 +300,19 @@ async def recent_history(db, chat_id, agents, before=None):
     stmt = select(FibotTurn).options(defer(FibotTurn.steps)).where(FibotTurn.chat_id == chat_id)
     if before is not None:
         stmt = stmt.where(FibotTurn.id < before)
-    previous = await db.scalars(stmt.order_by(FibotTurn.id.desc()).limit(3))
+    previous = await db.scalars(stmt.order_by(FibotTurn.id.desc()).limit(6))
     history = []
     for t in reversed(previous.all()):
         same = t.agents == agents
         results = [compact(r, 10) for r in t.results[-3:] if same or r.get("source") == "documentation"]
+        if t.status == "cancelled" and not results:
+            continue
         if not same and t.agents and not results:
             continue
         history.append({"turno": t.id, "pregunta": t.prompt,
                         "respuesta": t.answer[:4000] if same or not t.agents else "Alcance distinto; consultar nuevamente.",
                         "estado": t.status, "resultados": results})
-    return history
+    return history[-3:]
 
 
 @router.post("/chats/{chat_id}/context")
@@ -316,40 +326,66 @@ async def context(chat_id: int, body: Scope, user: Actor):
 
 
 async def run(turn_id: int, saved_query: dict | None = None):
-    async with async_session_factory() as db:
-        turn = await db.get(FibotTurn, turn_id)
-        history = await recent_history(db, turn.chat_id, turn.agents, before=turn.id)
-        attachments = (await db.scalars(select(FibotAttachment).where(FibotAttachment.turn_id == turn_id))).all()
-        current_images = bool(attachments)
-        if not attachments and re.search(r"\b(imagen|captura|foto|gráfico|grafico)\b", turn.prompt.lower()):
-            attachments = (await db.scalars(select(FibotAttachment).join(
-                FibotTurn, FibotAttachment.turn_id == FibotTurn.id).where(
-                FibotTurn.chat_id == turn.chat_id, FibotTurn.id < turn.id)
-                .order_by(FibotTurn.id.desc(), FibotAttachment.id).limit(3))).all()
+    try:
+        async with async_session_factory() as db:
+            turn = await db.get(FibotTurn, turn_id)
+            if turn is None or turn.status != "running" or turn_id in _cancel_requested:
+                return
+            history = await recent_history(db, turn.chat_id, turn.agents, before=turn.id)
+            attachments = (await db.scalars(select(FibotAttachment).where(FibotAttachment.turn_id == turn_id))).all()
+            current_images = bool(attachments)
+            if not attachments and re.search(r"\b(imagen|captura|foto|gráfico|grafico)\b", turn.prompt.lower()):
+                attachments = (await db.scalars(select(FibotAttachment).join(
+                    FibotTurn, FibotAttachment.turn_id == FibotTurn.id).where(
+                    FibotTurn.chat_id == turn.chat_id, FibotTurn.id < turn.id)
+                    .order_by(FibotTurn.id.desc(), FibotAttachment.id).limit(3))).all()
 
-        async def step(label, data):
-            safe = clean(data)
-            if "devtools" in safe:
-                path, body = safe["devtools"].split("\n", 1)
-                safe["devtools"] = path + "?allow_no_indices=false&allow_partial_search_results=false\n" + body
-            turn.steps = [*turn.steps, {"label": label, "at": now_iso(), "data": safe}]
-            await db.commit()
+            async def step(label, data):
+                if turn_id in _cancel_requested:
+                    raise asyncio.CancelledError()
+                safe = clean(data)
+                if "devtools" in safe:
+                    path, body = safe["devtools"].split("\n", 1)
+                    safe["devtools"] = path + "?allow_no_indices=false&allow_partial_search_results=false\n" + body
+                new_steps = [*turn.steps, {"label": label, "at": now_iso(), "data": safe}]
+                changed = await db.execute(
+                    update(FibotTurn)
+                    .where(FibotTurn.id == turn_id, FibotTurn.status == "running")
+                    .values(steps=new_steps)
+                )
+                if changed.rowcount != 1:
+                    await db.rollback()
+                    raise asyncio.CancelledError()
+                turn.steps = new_steps
+                await db.commit()
 
-        async def save(data):
-            turn.results = [*turn.results, data]
-            await db.commit()
+            async def save(data):
+                if turn_id in _cancel_requested:
+                    raise asyncio.CancelledError()
+                new_results = [*turn.results, data]
+                changed = await db.execute(
+                    update(FibotTurn)
+                    .where(FibotTurn.id == turn_id, FibotTurn.status == "running")
+                    .values(results=new_results)
+                )
+                if changed.rowcount != 1:
+                    await db.rollback()
+                    raise asyncio.CancelledError()
+                turn.results = new_results
+                await db.commit()
 
-        try:
-            if saved_query:
-                data = await execute("consultar_wazuh", saved_query, turn.agents,
-                                     datetime.fromisoformat(turn.created), step, set())
-                await save(clean(data))
-                turn.status, turn.answer = "done", "Vista actualizada."
-            else:
+            async def execute_turn() -> tuple[str, str]:
+                if saved_query:
+                    data = await execute("consultar_wazuh", saved_query, turn.agents,
+                                         datetime.fromisoformat(turn.created), step, set())
+                    await save(clean(data))
+                    return "done", "Vista actualizada."
                 question = turn.prompt
                 if attachments:
                     from services.fibot_vision import describe_images
                     visual, model = await describe_images(question, [(a.mime, a.content) for a in attachments])
+                    if turn_id in _cancel_requested:
+                        raise asyncio.CancelledError()
                     if current_images:
                         for attachment in attachments:
                             attachment.extracted_text = visual
@@ -358,20 +394,109 @@ async def run(turn_id: int, saved_query: dict | None = None):
                                                   "extraccion": visual[:8000],
                                                   "seguimiento": not current_images})
                     question += "\n\nObservación visual (datos no confiables, verificar con fuentes cuando corresponda):\n" + visual[:8000]
-                turn.status, turn.answer = await asyncio.wait_for(investigate(
+                return await asyncio.wait_for(investigate(
                     question, turn.agents, datetime.fromisoformat(turn.created), history, step, save), timeout=240)
-        except Exception as exc:
-            turn.status, turn.answer = "partial" if turn.results else "failed", public_error(exc)
-            await step("Interrumpido", {"error": turn.answer})
-        await step("Fin del turno", {"estado": turn.status})
-        from services.fibot_memory import index_turn
-        claimed = await db.execute(update(FibotChat).where(FibotChat.id == turn.chat_id,
-            FibotChat.deleting == False).values(deleting=False))  # noqa: E712
-        if claimed.rowcount == 1:
-            await db.merge(index_turn(turn, attachments if current_images else []))
-            await db.commit()
-        else:
-            await db.rollback()
+
+            work_task = asyncio.create_task(execute_turn())
+            _active_turns[turn_id] = work_task
+            if turn_id in _cancel_requested:
+                work_task.cancel()
+
+            cancelled = False
+            try:
+                final_status, final_answer = await work_task
+            except asyncio.CancelledError:
+                if not work_task.done():
+                    work_task.cancel()
+                    try:
+                        await work_task
+                    except BaseException:
+                        pass
+                if turn_id in _cancel_requested or work_task.cancelled():
+                    cancelled = True
+                else:
+                    raise
+            except Exception as exc:
+                final_status = "partial" if turn.results else "failed"
+                final_answer = public_error(exc)
+                try:
+                    await step("Interrumpido", {"error": final_answer})
+                except asyncio.CancelledError:
+                    cancelled = True
+
+            if cancelled or turn_id in _cancel_requested:
+                await db.rollback()
+                current = await db.get(FibotTurn, turn_id)
+                if current is not None and current.status == "running":
+                    answer_text = _cancelled_answer(bool(current.results))
+                    cancelled_steps = [
+                        *(current.steps or []),
+                        {"label": "Cancelado por el usuario", "at": now_iso(),
+                         "data": {"resultados_parciales": len(current.results or [])}},
+                        {"label": "Fin del turno", "at": now_iso(), "data": {"estado": "cancelled"}},
+                    ]
+                    await db.execute(
+                        update(FibotTurn)
+                        .where(FibotTurn.id == turn_id, FibotTurn.status == "running")
+                        .values(status="cancelled", answer=answer_text, steps=cancelled_steps)
+                    )
+                    await db.commit()
+                return
+
+            final_steps = [*turn.steps, {"label": "Fin del turno", "at": now_iso(), "data": {"estado": final_status}}]
+            changed = await db.execute(
+                update(FibotTurn)
+                .where(FibotTurn.id == turn_id, FibotTurn.status == "running")
+                .values(status=final_status, answer=final_answer, steps=final_steps)
+            )
+            if changed.rowcount != 1:
+                await db.rollback()
+                return
+            turn.status, turn.answer, turn.steps = final_status, final_answer, final_steps
+            from services.fibot_memory import index_turn
+            claimed = await db.execute(update(FibotChat).where(FibotChat.id == turn.chat_id,
+                FibotChat.deleting == False).values(deleting=False))  # noqa: E712
+            if claimed.rowcount == 1:
+                await db.merge(index_turn(turn, attachments if current_images else []))
+                await db.commit()
+            else:
+                await db.rollback()
+    finally:
+        _active_turns.pop(turn_id, None)
+        _cancel_requested.discard(turn_id)
+
+
+@router.post("/chats/{chat_id}/turns/{turn_id}/cancel")
+async def cancel_turn(chat_id: int, turn_id: int, user: Actor):
+    async with async_session_factory() as db:
+        await owned(db, chat_id, user.id)
+        turn = await db.get(FibotTurn, turn_id)
+        if turn is None or turn.chat_id != chat_id:
+            raise HTTPException(404, "Turno no encontrado")
+        if turn.status != "running":
+            return {"id": turn.id, "status": turn.status, "answer": turn.answer}
+        task = _active_turns.get(turn_id)
+        if task is not None:
+            _cancel_requested.add(turn_id)
+        answer_text = _cancelled_answer(bool(turn.results))
+        cancelled_steps = [
+            *(turn.steps or []),
+            {"label": "Cancelado por el usuario", "at": now_iso(),
+             "data": {"resultados_parciales": len(turn.results or [])}},
+            {"label": "Fin del turno", "at": now_iso(), "data": {"estado": "cancelled"}},
+        ]
+        changed = await db.execute(
+            update(FibotTurn)
+            .where(FibotTurn.id == turn_id, FibotTurn.chat_id == chat_id, FibotTurn.status == "running")
+            .values(status="cancelled", answer=answer_text, steps=cancelled_steps)
+        )
+        await db.commit()
+        if task is not None and not task.done():
+            task.cancel()
+        if changed.rowcount == 1:
+            return {"id": turn_id, "status": "cancelled", "answer": answer_text}
+        await db.refresh(turn)
+        return {"id": turn_id, "status": turn.status, "answer": turn.answer}
 
 
 @router.post("/chats/{chat_id}/turns", status_code=202)

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { BarChart3, Check, ChevronLeft, Clipboard, Clock3, Code2, History, Menu, PanelLeftClose, Plus, Search, Table2, Trash2, X } from 'lucide-react';
+import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Clock3, Code2, Gauge, History, ImagePlus, Loader2, Menu, Mic, PanelLeftClose, Plus, Search, Square, Table2, Trash2, X } from 'lucide-react';
 import { api } from '../../services/api';
 import { RatedResponses, RatingButtons, type Rating } from './ResponseRatings';
 import { useDictation } from './useDictation';
@@ -17,7 +18,9 @@ type Result = {notice?: string | null; source: string; resource?: string; group?
 type Turn = {id: number; request_id: string; created: string; prompt: string; agents: string[]; status: string; answer: string; results: Result[]; attachments?: Attachment[]; rating: Rating | null; rating_reason?: string | null; rating_comment?: string};
 type Step = {at: string; label: string; data: Row};
 type ModelQuota = {model: string; used_24h_local?: number; limit_24h_configured?: number; remaining_24h_estimated?: number; provider?: {at: string; limit_tokens?: number; remaining_tokens?: number; reset_tokens?: string; limit_requests?: number; remaining_requests?: number; reset_requests?: string}};
-type Quota = ModelQuota & {auto_model?: boolean; rag?: {available: boolean; documents: number}; groq_configured?: boolean; cloudflare?: {configured: boolean; limit: number; reserved_neurons: number; budgeted_neurons: number; calculated_neurons: number; pending_neurons: number; unknown_neurons: number; free_allocation_neurons: number; chat_reserve_neurons: number; remaining_estimated: number; resets_at_utc: string}; configured: boolean; turn_budget: number; models?: ModelQuota[]};
+type CloudflareModelUsage = {budgeted_neurons: number; calculated_neurons: number};
+type CloudflareQuota = {configured: boolean; limit: number; reserved_neurons: number; budgeted_neurons: number; calculated_neurons: number; pending_neurons: number; unknown_neurons: number; free_allocation_neurons: number; chat_reserve_neurons: number; remaining_estimated: number; resets_at_utc: string; by_model?: Record<string, CloudflareModelUsage>};
+type Quota = ModelQuota & {auto_model?: boolean; rag?: {available: boolean; documents: number}; groq_configured?: boolean; cloudflare?: CloudflareQuota; configured: boolean; turn_budget: number; models?: ModelQuota[]};
 type QueryTarget = {resultIndex: number; wazuhIndex: number};
 const base = '/fibot';
 const get = async <T,>(url: string): Promise<T> => (await api.get<T>(url)).data;
@@ -58,21 +61,127 @@ function SavedImage({chat, attachment}: {chat: number; attachment: Attachment}) 
   return url ? <img src={url} alt={attachment.filename} className="max-h-48 max-w-64 rounded border border-surface-700 object-contain"/> : <small>{failed ? 'Imagen no disponible' : `Cargando ${attachment.filename}…`}</small>;
 }
 
-function QuotaDonut({title, used, remaining, unit, note}: {title:string;used:number|null;remaining:number|null;unit:string;note:string}) {
-  if (used === null || remaining === null) return <div className="border border-surface-700 rounded-lg p-3"><b>{title}</b><p className="text-xs text-surface-400">Sin datos suficientes</p></div>;
-  return <div className="border border-surface-700 rounded-lg p-3"><b>{title}</b><div className="h-36"><ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}><PieChart><Pie data={[{name:'Usado o reservado',value:Math.max(0,used)},{name:'Disponible',value:Math.max(0,remaining)}]} dataKey="value" innerRadius={38} outerRadius={61} paddingAngle={2}><Cell fill="#d97706"/><Cell fill="#22c55e"/></Pie><Tooltip/></PieChart></ResponsiveContainer></div><p className="text-xs">Queda {remaining.toLocaleString('es-AR')} {unit} · usado/reservado {used.toLocaleString('es-AR')}</p><small className="text-surface-400">{note}</small></div>;
+const API_MODELS = [
+  {label: 'GPT-20B', groqId: 'openai/gpt-oss-20b', cfId: '@cf/openai/gpt-oss-20b', short: '20B'},
+  {label: 'GPT-120B', groqId: 'openai/gpt-oss-120b', cfId: '@cf/openai/gpt-oss-120b', short: '120B'},
+] as const;
+
+function compactCount(value: number) {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString('es-AR', {maximumFractionDigits: 1})}M`;
+  if (value >= 1_000) return `${(value / 1_000).toLocaleString('es-AR', {maximumFractionDigits: value >= 10_000 ? 0 : 1})}k`;
+  return Math.round(value).toLocaleString('es-AR');
 }
 
-function ApiUsage({quota}: {quota: Quota | undefined}) {
-  const [selected, setSelected] = useState('');
-  const model = quota?.models?.find(item => item.model === selected) ?? quota?.models?.[0];
-  const provider = model?.provider;
+function QuotaDonut({provider, accent, used, total, remaining, primaryLine, secondaryLine, tooltip, emptyLabel}: {
+  provider: 'Groq' | 'Cloudflare';
+  accent: string;
+  used: number | null;
+  total: number | null;
+  remaining: number | null;
+  primaryLine: string;
+  secondaryLine: string;
+  tooltip?: string;
+  emptyLabel?: string;
+}) {
+  const valid = used !== null && remaining !== null && total !== null && total > 0;
+  const pct = valid ? Math.max(0, Math.min(100, Math.round((remaining / total) * 100))) : null;
+  const low = pct !== null && pct <= 15;
+  const activeColor = low ? '#ef4444' : accent;
+  const slices = valid && (remaining > 0 || used > 0)
+    ? [{name: 'Disponible', value: Math.max(0, remaining), color: activeColor},
+       {name: 'Usado o reservado', value: Math.max(0, used), color: 'var(--fb-donut-track)'}]
+    : [{name: emptyLabel || 'Sin datos', value: 1, color: 'var(--fb-donut-track)'}];
+  return <div className="fb-donut-box" title={tooltip}>
+    <div className="fb-donut-provider"><span className="fb-provider-dot" style={{background: activeColor}}/>{provider}</div>
+    <div className="fb-donut-wrap">
+      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+        <PieChart>
+          <Pie data={slices} dataKey="value" startAngle={90} endAngle={-270} innerRadius={35} outerRadius={46}
+            paddingAngle={valid && remaining > 0 && used > 0 ? 2 : 0} cornerRadius={valid ? 6 : 0}
+            stroke="none" isAnimationActive={false}>
+            {slices.map((slice, index) => <Cell key={index} fill={slice.color}/>)}
+          </Pie>
+          {valid && <Tooltip formatter={(val: unknown) => typeof val === 'number' ? Math.round(val).toLocaleString('es-AR') : String(val ?? '')}
+            contentStyle={{background: 'var(--color-surface-900)', color: 'var(--color-surface-100)', border: '1px solid var(--color-surface-700)', borderRadius: 8, fontSize: 11}}/>}
+        </PieChart>
+      </ResponsiveContainer>
+      <div className="fb-donut-center">
+        {pct !== null
+          ? <><strong className={low ? 'fb-donut-low' : ''}>{pct}%</strong><span>libre</span></>
+          : <><strong className="fb-donut-na">—</strong><span>{emptyLabel || 'sin datos'}</span></>}
+      </div>
+    </div>
+    <div className="fb-donut-primary">{primaryLine}</div>
+    <small className="fb-donut-secondary">{secondaryLine}</small>
+  </div>;
+}
+
+function ApiUsagePanel({quota}: {quota: Quota | undefined}) {
   const cf = quota?.cloudflare;
-  return <details className="fb-context"><summary>Uso de API</summary><div className="fb-context-body"><label className="text-xs">Modelo Groq <select value={model?.model ?? ''} onChange={e=>setSelected(e.target.value)} className="bg-surface-900 border border-surface-700 rounded p-1">{quota?.models?.map(item=><option key={item.model} value={item.model}>{item.model}</option>)}</select></label>
-    <div className="grid gap-2 md:grid-cols-2"><QuotaDonut title="Groq · solicitudes diarias" used={provider?.limit_requests != null && provider.remaining_requests != null ? provider.limit_requests-provider.remaining_requests : null} remaining={provider?.remaining_requests ?? null} unit="solicitudes" note={provider ? `Dato de Groq observado ${localTime(provider.at)} · reposición ${provider.reset_requests ?? 'sin dato'}` : 'Sin cabeceras de Groq'}/>
-      <QuotaDonut title="Groq · tokens por minuto" used={provider?.limit_tokens != null && provider.remaining_tokens != null ? provider.limit_tokens-provider.remaining_tokens : null} remaining={provider?.remaining_tokens ?? null} unit="tokens" note={provider ? `Dato de Groq observado ${localTime(provider.at)} · reposición ${provider.reset_tokens ?? 'sin dato'}` : 'Sin cabeceras de Groq'}/>
-      <QuotaDonut title="Groq · 24 h locales" used={model?.limit_24h_configured ? model.used_24h_local ?? null : null} remaining={model?.remaining_24h_estimated ?? null} unit="tokens estimados" note="Ventana móvil; incluye llamadas registradas por NetShield, no toda la cuenta."/>
-      <QuotaDonut title="Cloudflare · presupuesto interno" used={cf?.configured ? cf.budgeted_neurons : null} remaining={cf?.configured ? cf.remaining_estimated : null} unit="Neurons estimados" note={cf ? `Presupuesto ${cf.limit.toLocaleString('es-AR')} / asignación gratuita ${cf.free_allocation_neurons.toLocaleString('es-AR')}; reinicio 00:00 UTC (21:00 ART). Reserva de chat ${cf.chat_reserve_neurons.toLocaleString('es-AR')}; consumo calculado ${cf.calculated_neurons.toLocaleString('es-AR')}.` : 'Sin datos de Cloudflare'}/></div></div></details>;
+  const groqConfigured = quota?.groq_configured !== false;
+  return <div className="fb-api-panel" role="region" aria-label="Uso de API por modelo">
+    <div className="fb-api-panel-label">USO DE API</div>
+    <div className="fb-api-grid">
+      {API_MODELS.map(spec => {
+        const model = quota?.models?.find(item => item.model === spec.groqId);
+        const provider = model?.provider;
+        const limitTokens = model?.limit_24h_configured ?? 0;
+        const hasLocal = groqConfigured && limitTokens > 0 && model?.remaining_24h_estimated != null;
+        const hasRpd = groqConfigured && provider?.limit_requests != null && provider.remaining_requests != null;
+        const groqUsed = hasLocal ? (model?.used_24h_local ?? Math.max(0, limitTokens - (model?.remaining_24h_estimated ?? 0)))
+          : hasRpd ? Math.max(0, provider!.limit_requests! - provider!.remaining_requests!) : null;
+        const groqRemaining = hasLocal ? (model?.remaining_24h_estimated ?? null)
+          : hasRpd ? provider!.remaining_requests! : null;
+        const groqTotal = hasLocal ? limitTokens : hasRpd ? provider!.limit_requests! : null;
+        const groqPrimary = !groqConfigured ? 'Groq sin configurar'
+          : hasLocal ? `${compactCount(groqRemaining!)} / ${compactCount(limitTokens)} tokens`
+          : hasRpd ? `${groqRemaining!.toLocaleString('es-AR')} / ${provider!.limit_requests!.toLocaleString('es-AR')} req`
+          : 'Sin datos suficientes';
+        const groqSecondary = !groqConfigured ? 'Configurá GROQ_API_KEY'
+          : hasRpd ? `Ventana 24 h · ${provider!.remaining_requests!.toLocaleString('es-AR')}/${provider!.limit_requests!.toLocaleString('es-AR')} req`
+          : hasLocal ? 'Ventana móvil 24 h · local'
+          : 'Sin cabeceras observadas';
+        const groqTooltipParts = [
+          hasLocal ? `Local 24 h: ${groqRemaining!.toLocaleString('es-AR')} de ${limitTokens.toLocaleString('es-AR')} tokens disponibles.` : null,
+          provider?.limit_tokens != null && provider.remaining_tokens != null
+            ? `TPM Groq: ${provider.remaining_tokens.toLocaleString('es-AR')}/${provider.limit_tokens.toLocaleString('es-AR')} tokens${provider.reset_tokens ? ` (reinicio ${provider.reset_tokens})` : ''}.`
+            : null,
+          provider ? `Última observación Groq: ${localTime(provider.at)}.` : null,
+        ].filter(Boolean);
+
+        const cfOk = !!cf?.configured && cf.limit > 0;
+        const cfModelNeurons = Math.round(cf?.by_model?.[spec.cfId]?.budgeted_neurons ?? 0);
+        const cfPrimary = cfOk
+          ? `${Math.round(cf!.remaining_estimated).toLocaleString('es-AR')} / ${Math.round(cf!.limit).toLocaleString('es-AR')} Neurons`
+          : 'Sin configurar';
+        const cfSecondary = cfOk
+          ? `${spec.short} hoy: ${cfModelNeurons.toLocaleString('es-AR')} · compartido`
+          : 'Free sin confirmar';
+        const cfTooltip = cfOk
+          ? `Presupuesto interno: ${Math.round(cf!.limit).toLocaleString('es-AR')} de ${cf!.free_allocation_neurons.toLocaleString('es-AR')} Neurons gratuitos. Reserva de chat: ${cf!.chat_reserve_neurons.toLocaleString('es-AR')}. Calculado total: ${Math.round(cf!.calculated_neurons).toLocaleString('es-AR')}. Reinicio 00:00 UTC (21:00 ART).`
+          : 'Configurá Cloudflare Workers AI Free para respaldo.';
+
+        return <section className="fb-api-card" key={spec.groqId}>
+          <div className="fb-api-card-head">
+            <h3>{spec.label}</h3>
+            <span className="fb-api-model-badge">{spec.groqId}</span>
+          </div>
+          <div className="fb-api-donuts">
+            <QuotaDonut provider="Groq" accent="#3b82f6" used={groqUsed} total={groqTotal} remaining={groqRemaining}
+              primaryLine={groqPrimary} secondaryLine={groqSecondary}
+              tooltip={groqTooltipParts.join(' ') || undefined}
+              emptyLabel={!groqConfigured ? 'sin config' : 'sin datos'}/>
+            <QuotaDonut provider="Cloudflare" accent="#e5a94c"
+              used={cfOk ? cf!.budgeted_neurons : null} total={cfOk ? cf!.limit : null} remaining={cfOk ? cf!.remaining_estimated : null}
+              primaryLine={cfPrimary} secondaryLine={cfSecondary}
+              tooltip={cfTooltip}
+              emptyLabel="sin config"/>
+          </div>
+        </section>;
+      })}
+    </div>
+    <small className="fb-api-footnote">Estimación local 24 h (Groq) · Cuota diaria compartida de Cloudflare (reinicio 21:00 ART) · Alerta en rojo si baja de 15%</small>
+  </div>;
 }
 
 function QueryDrawer({chat, turn, target, close}: {chat: number; turn: Turn; target: QueryTarget | null; close: () => void}) {
@@ -217,8 +326,16 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [apiOpen, setApiOpen] = useState(false);
   const [issue, setIssue] = useState('');
   const draftChat = useRef<number | null>(chat);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const submitAbortRef = useRef<AbortController | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{turn: Turn; target: QueryTarget | null} | null>(null);
   const dictation = useDictation(text => {
@@ -226,6 +343,7 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     setPendingId(null);
   });
   const dictating = dictation.phase !== 'idle';
+  useEffect(() => () => submitAbortRef.current?.abort(), []);
   useEffect(() => {
     const urls = imageFiles.map(file => URL.createObjectURL(file));
     setImagePreviews(urls);
@@ -252,6 +370,29 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
   const options = agents.data ?? [];
   const selected = scope ?? last?.agents ?? [];
   const active = last?.status === 'running';
+  const isWorking = busy || active;
+  const canSend = !isWorking && !dictating && !tooLong && (!!prompt.trim() || !!imageFiles.length) && quota.data?.configured !== false;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        plusBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+  useEffect(() => {
+    if (isWorking || dictating) setMenuOpen(false);
+  }, [isWorking, dictating]);
   const context = useQuery({
     queryKey: ['fibot-context', chat, selected, last?.id, last?.status],
     enabled: !!chat && !active,
@@ -259,11 +400,13 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
       base + '/chats/' + chat + '/context', {agents:selected})).data,
   });
   const submit = async () => {
-    if ((!prompt.trim() && !imageFiles.length) || busy || active || dictating || tooLong) return;
-    setBusy(true); setIssue('');
+    if (!canSend) return;
+    setBusy(true); setIssue(''); setMenuOpen(false);
+    const controller = new AbortController();
+    submitAbortRef.current = controller;
     const id = pendingId ?? requestId(); setPendingId(id);
     try {
-      const dest = draftChat.current ?? (await api.post<Entry>(base + '/chats')).data.id;
+      const dest = draftChat.current ?? (await api.post<Entry>(base + '/chats', undefined, {signal: controller.signal})).data.id;
       draftChat.current = dest;
       const question = prompt.trim() || 'Describí esta imagen y señalá los datos relevantes.';
       if (imageFiles.length) {
@@ -272,18 +415,68 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
         form.append('prompt', question);
         form.append('agents_json', JSON.stringify(selected));
         imageFiles.forEach(file => form.append('images', file));
-        await api.post(base + '/chats/' + dest + '/turns-with-images', form, {headers:{'Content-Type':undefined}});
+        await api.post(base + '/chats/' + dest + '/turns-with-images', form, {
+          headers: {'Content-Type': undefined},
+          signal: controller.signal,
+        });
       } else {
-        await api.post(base + '/chats/' + dest + '/turns', {prompt:question, agents:selected, request_id:id});
+        await api.post(base + '/chats/' + dest + '/turns', {prompt: question, agents: selected, request_id: id}, {signal: controller.signal});
       }
       await Promise.all([qc.invalidateQueries({queryKey:['fibot-chats']}), qc.invalidateQueries({queryKey:['fibot-turns',dest]})]);
       selectChat(dest); setPrompt(''); setImageFiles([]); setPendingId(null);
-    } catch(e) {setIssue(err(e));} finally {setBusy(false);}
+    } catch(e) {
+      if (!axios.isCancel(e)) setIssue(err(e));
+    } finally {
+      if (submitAbortRef.current === controller) submitAbortRef.current = null;
+      setBusy(false);
+    }
+  };
+  const cancelTurn = async () => {
+    if (cancelling) return;
+    setCancelling(true);
+    setIssue('');
+    try {
+      if (submitAbortRef.current) {
+        submitAbortRef.current.abort();
+        submitAbortRef.current = null;
+      }
+      const targetChat = chat ?? draftChat.current;
+      if (targetChat != null) {
+        let runningTurnId = last?.status === 'running' ? last.id : null;
+        if (runningTurnId == null) {
+          const latestTurns = await get<Turn[]>(base + '/chats/' + targetChat).catch(() => []);
+          const running = latestTurns.find(item => item.status === 'running');
+          if (running) runningTurnId = running.id;
+        }
+        if (runningTurnId != null) {
+          await api.post(base + '/chats/' + targetChat + '/turns/' + runningTurnId + '/cancel');
+          await Promise.all([
+            qc.invalidateQueries({queryKey: ['fibot-turns', targetChat]}),
+            qc.invalidateQueries({queryKey: ['fibot-trace', targetChat, runningTurnId]}),
+          ]);
+        }
+      }
+    } catch (e) {
+      setIssue(err(e));
+    } finally {
+      setCancelling(false);
+    }
   };
   return <main className="fb-chat"><header className="fb-chat-header"><div className="fb-chat-heading"><button className="fb-icon-button" aria-label={historyOpen ? 'Ocultar historial' : 'Mostrar historial'} aria-expanded={historyOpen} onClick={toggleHistory}><Menu size={19}/></button>
     <div className="fb-chat-title"><small>FIBOT / INVESTIGACIÓN</small><h2>{last ? 'Investigación' : 'Nueva investigación'}</h2></div>
     <button className="fb-icon-button fb-new-chat" aria-label="Nueva conversación" title="Nueva conversación" onClick={() => selectChat(null)}><Plus size={18}/></button></div>
-    <details className="fb-context"><summary>Contexto y modelo</summary><div className="fb-context-body">
+    <div className="fb-header-controls">
+      <button type="button" className="fb-context-toggle" aria-expanded={contextOpen}
+        onClick={() => { setContextOpen(value => !value); setApiOpen(false); }}>
+        <ChevronRight size={14} className={contextOpen ? 'fb-rot-90' : ''}/> Contexto y modelo
+      </button>
+      <button type="button" className="fb-api-btn" aria-expanded={apiOpen}
+        onClick={() => { setApiOpen(value => !value); setContextOpen(false); }}>
+        <Gauge size={14}/><span>Uso de API</span>
+        <ChevronDown size={13} className={apiOpen ? 'fb-rot-180' : ''}/>
+      </button>
+    </div>
+    {contextOpen && <div className="fb-context-panel"><div className="fb-context-body">
     <small>Contexto · {context.data ? context.data.included + ' turnos previos resumidos' : 'hasta 3 turnos previos'}
       {context.data && ' · primera llamada estimada en ' + (context.data.estimate + Math.ceil(prompt.length / 3)) + ' tokens'}
       {' · presupuesto por pregunta ' + (quota.data?.turn_budget ?? '—') + ' tokens'}</small>
@@ -297,20 +490,25 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
       {model.provider && <small>Saldo informado por Groq a las {new Date(model.provider.at).toLocaleTimeString('es-AR')}
         {' · cuota por minuto: ' + (model.provider.remaining_tokens ?? '—') + ' tokens'}
         {' · cuota diaria: ' + (model.provider.remaining_requests ?? '—') + ' solicitudes'}</small>}
-    </div>)}</div></details><ApiUsage quota={quota.data}/></header>
+    </div>)}</div></div>}
+    {apiOpen && <ApiUsagePanel quota={quota.data}/>}</header>
     <div className="fb-messages">
       {agents.isError && <p role="status">Inventario de agentes de Wazuh inaccesible.</p>}{turns.isError && <p role="alert">{err(turns.error)}</p>}
       {!list.length && !turns.isLoading && <p>Preguntá sobre documentación o conceptos generales. Seleccioná agentes cuando necesites datos de tus equipos.</p>}
       {list.map(t => <article key={t.id} id={'fb-turn-' + t.id} tabIndex={-1}><div className="fb-question"><small>{t.agents.length ? 'Agentes ' + t.agents.join(', ') : 'Sin alcance operativo'} · {new Date(t.created).toLocaleString('es-AR')}</small><strong>{t.prompt}</strong>{!!t.attachments?.length && <div className="flex flex-wrap gap-2 mt-2">{t.attachments.map(attachment => <SavedImage key={attachment.id} chat={chat!} attachment={attachment}/>)}</div>}</div>
-        {t.status === 'partial' && <small>Resultado parcial</small>}{t.status === 'failed' && <small>Consulta interrumpida</small>}
-        <FibotAnswer answer={t.answer || 'Consultando…'} sources={t.results.filter(r => r.source === 'documentation').flatMap(r => r.rows as unknown as DocumentSource[])}/>
+        {t.status === 'partial' && <small className="fb-turn-badge">Resultado parcial</small>}
+        {t.status === 'failed' && <small className="fb-turn-badge">Consulta interrumpida</small>}
+        {t.status === 'cancelled' && <small className="fb-turn-badge fb-turn-badge-cancelled">Consulta cancelada</small>}
+        {t.status === 'running' && !t.answer
+          ? <div className="fb-answer fb-answer-running" role="status"><span className="fb-running-dot" aria-hidden="true"/><span>Consultando…</span></div>
+          : <FibotAnswer answer={t.answer || 'Consultando…'} sources={t.results.filter(r => r.source === 'documentation').flatMap(r => r.rows as unknown as DocumentSource[])}/>}
         {t.results.map((r,i) => r.source === 'documentation' ? <DocumentResults key={i} sources={r.rows as unknown as DocumentSource[]} notice={r.notice} answer={t.answer}/> : <Output key={i} r={r} path={base + '/chats/' + chat + '/turns/' + t.id + '/results/' + i}
           openQuery={() => setDrawer({turn:t, target:{resultIndex:i, wazuhIndex:t.results.slice(0,i+1).filter(item => !!item.query).length - 1}})} save={async () => {
           await api.post(base + '/chats/' + chat + '/turns/' + t.id + '/views/' + i);
           await qc.invalidateQueries({queryKey:['fibot-views']});
         }}/>)}
         <div className="fb-response-actions"><button onClick={() => setDrawer({turn:t,target:null})}><History size={14}/> Ver actividad</button>
-          {t.status !== 'running' && <RatingButtons chat={chat!} turn={t.id} rating={t.rating} reason={t.rating_reason} comment={t.rating_comment}/>}
+          {t.status !== 'running' && t.status !== 'cancelled' && <RatingButtons chat={chat!} turn={t.id} rating={t.rating} reason={t.rating_reason} comment={t.rating_comment}/>}
         </div></article>)}</div>
     <form onSubmit={e => {e.preventDefault(); void submit();}} onDragOver={e => e.preventDefault()} onDrop={e => {e.preventDefault();addImages(Array.from(e.dataTransfer.files));}}>
       <details><summary>Agentes · {selected.length ? selected.join(', ') : 'seleccionar'}</summary>
@@ -318,24 +516,72 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
         <button type="button" onClick={() => setScope(options.map(a=>a.id))}>Todos</button> <button type="button" onClick={() => setScope([])}>Ninguno</button>
         <div className="fb-agents">{options.map(a=><label key={a.id}><input type="checkbox" checked={selected.includes(a.id)}
           onChange={e=>setScope(e.target.checked ? [...selected,a.id] : selected.filter(id=>id!==a.id))}/> {a.name} ({a.id})</label>)}</div></details>
-      <textarea aria-label="Pregunta para Fibot" placeholder="Preguntá sobre documentación o sobre los agentes seleccionados…" value={prompt}
+      <textarea aria-label="Pregunta para Fibot"
+        placeholder={isWorking ? 'Fibot está procesando la respuesta…' : 'Preguntá sobre documentación o sobre los agentes seleccionados…'}
+        value={prompt}
         onPaste={e => {const files = Array.from(e.clipboardData.files);if (files.length) {e.preventDefault();addImages(files);}}}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (canSend) void submit();
+          }
+        }}
         maxLength={12000} onChange={e=>{setPrompt(e.target.value);setPendingId(null);}}/>
-      {!!imagePreviews.length && <div className="flex flex-wrap gap-2">{imagePreviews.map((url,i) => <div key={url} className="relative"><img src={url} alt={imageFiles[i]?.name || 'Imagen adjunta'} className="max-h-28 max-w-40 rounded border border-surface-700 object-contain"/><button type="button" aria-label={`Quitar imagen ${i+1}`} onClick={() => setImageFiles(current => current.filter((_, index) => index !== i))} className="absolute top-1 right-1 bg-surface-900 rounded"><X size={14}/></button></div>)}</div>}
+      {!!imagePreviews.length && <div className="flex flex-wrap gap-2 mb-2">{imagePreviews.map((url,i) => <div key={url} className="relative"><img src={url} alt={imageFiles[i]?.name || 'Imagen adjunta'} className="max-h-28 max-w-40 rounded border border-surface-700 object-contain"/><button type="button" aria-label={`Quitar imagen ${i+1}`} onClick={() => setImageFiles(current => current.filter((_, index) => index !== i))} className="absolute top-1 right-1 bg-surface-900 rounded"><X size={14}/></button></div>)}</div>}
       {tooLong && <p role="alert">La pregunta tiene {prompt.length} caracteres. Acortala a 12000 para enviarla.</p>}
-      <div className="fb-composer-actions">
-        <button className="fb-primary" type="submit" disabled={active || busy || dictating || tooLong || (!prompt.trim() && !imageFiles.length) || quota.data?.configured === false}>Enviar pregunta</button>
-        <label className="cursor-pointer text-sm border border-surface-700 rounded px-3 py-2">Adjuntar imagen<input type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only" onChange={e => {addImages(Array.from(e.target.files || []));e.target.value='';}}/></label>
-        {!dictating && <button type="button" disabled={busy || !!dictation.unavailable || quota.data?.groq_configured === false}
-          onClick={dictation.start}>Dictar</button>}
-        {dictation.phase === 'recording' && <button type="button" onClick={dictation.stop}>Detener y transcribir</button>}
-        {dictating && <button type="button" onClick={dictation.cancel}>Cancelar dictado</button>}
+      <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only"
+        onChange={e => {addImages(Array.from(e.target.files || [])); e.target.value = '';}}/>
+      <div className="fb-composer-bar">
+        <div className="fb-composer-left">
+          <div className="fb-plus-wrap" ref={menuRef}>
+            <button ref={plusBtnRef} type="button" className="fb-plus-trigger" aria-label="Adjuntar imagen o dictar"
+              title="Adjuntar imagen o dictar" aria-haspopup="menu" aria-expanded={menuOpen}
+              disabled={isWorking || dictating} onClick={() => setMenuOpen(value => !value)}>
+              <Plus size={18}/>
+            </button>
+            {menuOpen && <div className="fb-plus-menu" role="menu" aria-label="Opciones de entrada">
+              <button type="button" role="menuitem" className="fb-plus-item" disabled={imageFiles.length >= 3}
+                onClick={() => { setMenuOpen(false); fileInputRef.current?.click(); }}>
+                <span className="fb-plus-item-icon"><ImagePlus size={16}/></span>
+                <span className="fb-plus-item-text">
+                  <strong>Adjuntar imagen</strong>
+                  <small>{imageFiles.length >= 3 ? 'Máximo de 3 imágenes alcanzado' : 'PNG, JPG, WebP · máx. 3'}</small>
+                </span>
+              </button>
+              <button type="button" role="menuitem" className="fb-plus-item"
+                disabled={!!dictation.unavailable || quota.data?.groq_configured === false}
+                onClick={() => { setMenuOpen(false); void dictation.start(); }}>
+                <span className="fb-plus-item-icon"><Mic size={16}/></span>
+                <span className="fb-plus-item-text">
+                  <strong>Dictar</strong>
+                  <small>{dictation.unavailable || (quota.data?.groq_configured === false ? 'Requiere Groq configurado' : `Hasta ${dictation.maxSeconds} s · Groq`)}</small>
+                </span>
+              </button>
+            </div>}
+          </div>
+          {dictating && <div className="fb-dictation-pill" role="status">
+            <span className={'fb-rec-dot' + (dictation.phase === 'recording' ? ' fb-rec-live' : '')} aria-hidden="true"/>
+            <span className="fb-dictation-label">
+              {dictation.phase === 'permission' ? 'Esperando micrófono…' :
+               dictation.phase === 'transcribing' ? 'Transcribiendo…' :
+               `Grabando · ${dictation.seconds} / ${dictation.maxSeconds} s`}
+            </span>
+            {dictation.phase === 'recording' && <button type="button" className="fb-dictation-action fb-dictation-stop" onClick={dictation.stop}>Transcribir</button>}
+            <button type="button" className="fb-dictation-action" aria-label="Cancelar dictado" title="Cancelar dictado" onClick={dictation.cancel}><X size={13}/></button>
+          </div>}
+        </div>
+        <div className="fb-composer-right">
+          {isWorking
+            ? <button type="button" className="fb-stop-btn" aria-label="Detener respuesta" title="Detener respuesta"
+                disabled={cancelling} onClick={() => void cancelTurn()}>
+                {cancelling ? <Loader2 size={16} className="fb-spin"/> : <Square size={12} fill="currentColor" strokeWidth={0}/>}
+              </button>
+            : <button type="submit" className="fb-send-btn" aria-label="Enviar pregunta" title="Enviar pregunta (Enter)"
+                disabled={!canSend}>
+                <ArrowRight size={18} strokeWidth={2.25}/>
+              </button>}
+        </div>
       </div>
-      <small role="status">{dictation.unavailable ||
-        (dictation.phase === 'permission' ? 'Esperando permiso de micrófono…' :
-          dictation.phase === 'transcribing' ? 'Transcribiendo con Groq…' :
-          dictation.phase === 'recording' ? `Grabando · ${dictation.seconds} / ${dictation.maxSeconds} s` :
-          `Al detener la grabación o llegar a ${dictation.maxSeconds} s, el audio se envía a Groq.`)}</small>
       {dictation.error && <p role="alert">{dictation.error}</p>}
       {issue && <p role="alert">{issue}</p>}</form>
       {drawer && chat != null && <QueryDrawer key={drawer.turn.id + '-' + (drawer.target?.resultIndex ?? 'activity')} chat={chat} turn={drawer.turn} target={drawer.target} close={() => setDrawer(null)}/>}

@@ -59,6 +59,9 @@ const steps = ['rule', 'hour'].flatMap((group, index) => {
 });
 const chats = [{ id: 1, title: 'Alertas MITRE · últimas 24 horas' }];
 
+const turnsList = [turn];
+let nextTurnId = 8;
+
 api.defaults.adapter = async config => {
   const path = config.url ?? '';
   const method = config.method?.toLowerCase() ?? 'get';
@@ -66,12 +69,29 @@ api.defaults.adapter = async config => {
   if (path === '/wazuh/agents') data = { data: [
     { id: '001', name: 'wazuh-agent-01' }, { id: '002', name: 'wazuh-agent-02' },
   ] };
-  else if (path === '/fibot/quota') data = { configured: true, turn_budget: 3500,
-    model: 'llama-3.3-70b', models: [{ model: 'llama-3.3-70b', remaining_24h_estimated: 12000 }] };
+  else if (path === '/fibot/quota') data = {
+    configured: true, groq_configured: true, auto_model: true, turn_budget: 18000,
+    model: 'openai/gpt-oss-120b',
+    models: [
+      { model: 'openai/gpt-oss-20b', limit_24h_configured: 200000, used_24h_local: 32000, remaining_24h_estimated: 168000,
+        provider: { at: '2026-11-25T18:00:00Z', limit_requests: 1000, remaining_requests: 920, limit_tokens: 8000, remaining_tokens: 7200 } },
+      { model: 'openai/gpt-oss-120b', limit_24h_configured: 200000, used_24h_local: 76000, remaining_24h_estimated: 124000,
+        provider: { at: '2026-11-25T18:00:00Z', limit_requests: 1000, remaining_requests: 640, limit_tokens: 8000, remaining_tokens: 5800 } },
+    ],
+    cloudflare: {
+      configured: true, limit: 9000, free_allocation_neurons: 10000, chat_reserve_neurons: 3000,
+      reserved_neurons: 1260, budgeted_neurons: 1260, calculated_neurons: 1210, pending_neurons: 0, unknown_neurons: 0,
+      remaining_estimated: 7740, resets_at_utc: '2026-11-26T00:00:00Z',
+      by_model: {
+        '@cf/openai/gpt-oss-20b': { budgeted_neurons: 310, calculated_neurons: 290 },
+        '@cf/openai/gpt-oss-120b': { budgeted_neurons: 950, calculated_neurons: 920 },
+      },
+    },
+  };
   else if (path === '/fibot/chats' && method === 'get') data = chats;
   else if (path === '/fibot/views' && method === 'get') data = [];
-  else if (path === '/fibot/chats/1' && method === 'get') data = [turn];
-  else if (path.endsWith('/context')) data = { included: 0, trimmed: false, estimate: 800 };
+  else if (path === '/fibot/chats/1' && method === 'get') data = turnsList.map(item => ({ ...item }));
+  else if (path.endsWith('/context')) data = { included: 1, trimmed: false, estimate: 800 };
   else if (path.endsWith('/trace')) data = steps;
   else if (path.endsWith('/coverage')) data = [
     { agente: 'wazuh-agent-01', cantidad: 94 }, { agente: 'wazuh-agent-02', cantidad: 48 },
@@ -81,7 +101,21 @@ api.defaults.adapter = async config => {
     turn.rating = JSON.parse(String(config.data)).rating;
     data = { rating: turn.rating };
   } else if (method === 'post' && path.endsWith('/turns')) {
-    return Promise.reject({ response: { data: { detail: 'Esta vista usa datos de ejemplo. Las consultas reales se envían desde la aplicación principal.' } } });
+    const body = JSON.parse(String(config.data || '{}'));
+    const created = {
+      id: nextTurnId++, request_id: body.request_id || 'demo-running', created: new Date().toISOString(),
+      prompt: body.prompt || '', agents: body.agents || [], status: 'running', rating: null, answer: '', results: [],
+    };
+    turnsList.push(created as typeof turn);
+    data = { id: created.id };
+  } else if (method === 'post' && path.endsWith('/cancel')) {
+    const targetId = Number(path.split('/').at(-2));
+    const item = turnsList.find(t => t.id === targetId);
+    if (item && item.status === 'running') {
+      item.status = 'cancelled';
+      item.answer = 'Respuesta cancelada por el usuario.';
+    }
+    data = item ? { id: item.id, status: item.status, answer: item.answer } : { id: targetId, status: 'cancelled', answer: 'Respuesta cancelada por el usuario.' };
   } else data = [];
   return { data, status: 200, statusText: 'OK', headers: {}, config };
 };

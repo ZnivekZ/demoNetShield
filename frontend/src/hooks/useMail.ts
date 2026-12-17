@@ -8,10 +8,10 @@ const MAIL_QUERY_OPTS = {
   refetchInterval: false as const,
 };
 
-export function useMailOverview(minutes: number, includeLocal: boolean) {
+export function useMailOverview(minutes: number, includeLocal: boolean, agent = '') {
   return useQuery({
-    queryKey: ['mail', 'overview', minutes, includeLocal],
-    queryFn: async () => (await mailApi.overview(minutes, includeLocal)).data,
+    queryKey: ['mail', 'overview', minutes, includeLocal, agent],
+    queryFn: async () => (await mailApi.overview(minutes, includeLocal, agent)).data,
     ...MAIL_QUERY_OPTS,
   });
 }
@@ -20,11 +20,12 @@ export function useMailAccountDetail(
   account: string | null,
   minutes: number,
   includeLocal: boolean,
+  agent = '',
 ) {
   return useQuery({
-    queryKey: ['mail', 'account', account, minutes, includeLocal],
+    queryKey: ['mail', 'account', account, minutes, includeLocal, agent],
     queryFn: async () =>
-      (await mailApi.accountDetail(account as string, minutes, includeLocal)).data,
+      (await mailApi.accountDetail(account as string, minutes, includeLocal, agent)).data,
     enabled: !!account,
     ...MAIL_QUERY_OPTS,
   });
@@ -39,6 +40,7 @@ export function useMailEvents(
     rule_id?: string;
     page: number;
     page_size?: number;
+    agent?: string;
   },
   enabled: boolean,
 ) {
@@ -50,28 +52,51 @@ export function useMailEvents(
   });
 }
 
-export function useMailCompromises(days: number, includeLocal: boolean, enabled: boolean) {
+export function useMailCompromises(
+  days: number,
+  includeLocal: boolean,
+  agent: string,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: ['mail', 'compromises', days, includeLocal],
-    queryFn: async () => (await mailApi.compromises(days, includeLocal)).data,
+    queryKey: ['mail', 'compromises', days, includeLocal, agent],
+    queryFn: async () => (await mailApi.compromises(days, includeLocal, agent)).data,
     enabled,
     ...MAIL_QUERY_OPTS,
   });
 }
 
-export function useMailSmtp(minutes: number, enabled: boolean) {
+export function useMailSmtp(minutes: number, agent: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['mail', 'smtp', minutes],
-    queryFn: async () => (await mailApi.smtp(minutes)).data,
+    queryKey: ['mail', 'smtp', minutes, agent],
+    queryFn: async () => (await mailApi.smtp(minutes, agent)).data,
     enabled,
     ...MAIL_QUERY_OPTS,
   });
 }
 
-export function useMailCoverage(minutes: number, enabled: boolean) {
+export function useMailCoverage(minutes: number, agent: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['mail', 'coverage', minutes],
-    queryFn: async () => (await mailApi.coverage(minutes)).data,
+    queryKey: ['mail', 'coverage', minutes, agent],
+    queryFn: async () => (await mailApi.coverage(minutes, agent)).data,
+    enabled,
+    ...MAIL_QUERY_OPTS,
+  });
+}
+
+export function useMailTraffic(minutes: number, agent: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['mail', 'traffic', minutes, agent],
+    queryFn: async () => (await mailApi.traffic(minutes, agent)).data,
+    enabled,
+    ...MAIL_QUERY_OPTS,
+  });
+}
+
+export function useMailApacheCorrelation(minutes: number, agent: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['mail', 'apache-correlation', minutes, agent],
+    queryFn: async () => (await mailApi.apacheCorrelation(minutes, agent)).data,
     enabled,
     ...MAIL_QUERY_OPTS,
   });

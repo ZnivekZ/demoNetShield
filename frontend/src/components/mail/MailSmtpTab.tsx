@@ -6,12 +6,14 @@ import { formatApiError, formatIntervalLabel, formatNumber, formatWhen } from '.
 
 export default function MailSmtpTab({
   minutes,
+  agent,
   enabled,
 }: {
   minutes: number;
+  agent: string;
   enabled: boolean;
 }) {
-  const query = useMailSmtp(minutes, enabled);
+  const query = useMailSmtp(minutes, agent, enabled);
   const data = query.data;
   const chart = (data?.timeline || []).map(row => ({ ...row, label: formatWhen(row.at) }));
 
@@ -25,8 +27,8 @@ export default function MailSmtpTab({
               <h2 className="font-semibold">SMTP / Postfix</h2>
               <p className="text-xs text-surface-500">
                 Alertas generadas por Wazuh sobre Postfix en{' '}
-                <code className="font-mono">{data?.location_prefix || '/var/log/wazuh-patora/mail-'}*</code>{' '}
-                (fallos SASL SMTP, Relay access denied, rechazos RBL/HELO, errores de entrega).
+                <code className="font-mono">{agent || 'servidores de mail'}</code>{' '}
+                (fallos SASL SMTP 3332, Relay access denied, rechazos RBL/HELO, errores de entrega).
               </p>
             </div>
           </div>

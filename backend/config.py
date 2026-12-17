@@ -86,8 +86,11 @@ class Settings(BaseSettings):
 
     # ── Servidor de mail (observabilidad solo lectura vía Wazuh Indexer) ────
     mail_server_label: str = "patora"
-    mail_agent_name: str = "loki"
-    mail_log_location_prefix: str = "/var/log/wazuh-patora/mail-"
+    mail_agents: str = "patora"
+    mail_agent_name: str = ""
+    mail_log_location_prefix: str = ""
+    mail_internal_domains: str = "fi.mdp.edu.ar"
+    mail_roundcube_paths: str = "/webmail,/roundcube,_task=login,_action=send"
     mail_home_country: str = "Argentina"
     mail_home_country_code: str = "AR"
 

@@ -1,9 +1,9 @@
-"""Read-only mail server observability over Wazuh Indexer (wazuh-alerts-4.x-*).
+"""Read-only mail server observability over Wazuh Indexer.
 
-Mirrors the lightweight, zero-DB design of proxy observability: OpenSearch does
-the heavy aggregation (`size: 0`), NetShield caches short-lived responses in RAM
-and degrades gracefully when optional fields (GeoLocation, 9701 srcip, Postfix
-rules or custom rule 100101) are not yet populated in the live Wazuh cluster.
+Supports one or multiple mail servers (patora + future servers), unifies Dovecot
+and Postfix authentication failure rules (including 3332 SASL failures, without
+mixing OS sshd events), targets only daily indices (YYYY.MM.DD) to protect
+low-RAM Wazuh Indexer nodes, and caches short-lived responses in RAM.
 """
 from __future__ import annotations
 
@@ -20,30 +20,35 @@ from services.wazuh_indexer import get_indexer_client
 
 ALERTS = "wazuh-alerts-4.x-*"
 ALERTS_PREFIX = "wazuh-alerts-4.x-"
+ARCHIVES = "wazuh-archives-4.x-*"
+ARCHIVES_PREFIX = "wazuh-archives-4.x-"
 TIMEZONE_OFFSET = "-03:00"
 CACHE_TTL_SECONDS = 45.0
 
-AUTH_FAILURE_RULES = ("9705", "9707")
+AUTH_FAILURE_RULES = ("9705", "9707", "3332")
 CORRELATION_RULES = ("9751", "100101")
 AUTH_ALL_RULES = (*AUTH_FAILURE_RULES, *CORRELATION_RULES)
+AUTH_GROUPS = ("authentication_failed", "authentication_failures", "invalid_login")
+MAIL_GROUPS = ("dovecot", "postfix")
 SUCCESS_RULE = "9701"
 NOISE_RULES = ("9706", "9703")
-KNOWN_DOVECOT_RULES = ("9705", "9707", "9751", "100101", "9701", "9706", "9703")
+KNOWN_MAIL_RULES = ("9705", "3332", "9707", "9751", "100101", "9701", "9706", "9703")
 LOCAL_IPS = ("127.0.0.1", "::1")
 
 RULE_LABELS: dict[str, str] = {
-    "9705": "Fallo de autenticación",
-    "9707": "Login abortado",
-    "9751": "Fuerza bruta por IP",
+    "9705": "Fallo de autenticación (Dovecot)",
+    "3332": "Fallo de autenticación SMTP (Postfix SASL)",
+    "9707": "Login abortado (Dovecot)",
+    "9751": "Fuerza bruta por IP (Dovecot)",
     "100101": "Ataque distribuido por usuario",
-    "9701": "Autenticación exitosa",
+    "9701": "Autenticación exitosa (Dovecot)",
     "9706": "Sesión desconectada (ruido · latido)",
     "9703": "Inicio de servicio Dovecot",
 }
 
 _RIP_RE = re.compile(r"\brip=([^\s,;>]+)")
 _USER_RE = re.compile(r"\buser=<([^>]*)>")
-_PROTO_RE = re.compile(r"\bdovecot:\s*([a-z0-9_-]+)(?:[:(])", re.IGNORECASE)
+_PROTO_RE = re.compile(r"\b(?:dovecot|postfix)/?([a-z0-9_-]+)?[:(\[]", re.IGNORECASE)
 
 _cache: dict[tuple[Any, ...], tuple[datetime, dict[str, Any]]] = {}
 _cache_locks: dict[tuple[Any, ...], asyncio.Lock] = {}
@@ -61,6 +66,40 @@ def _lock_for(key: tuple[Any, ...]) -> asyncio.Lock:
         lock = asyncio.Lock()
         _cache_locks[key] = lock
     return lock
+
+
+def configured_mail_agents() -> list[str]:
+    """Return configured mail agent names (default: ['patora'])."""
+    settings = get_settings()
+    items: list[str] = []
+    for raw in (settings.mail_agents, settings.mail_agent_name):
+        for part in str(raw or "").split(","):
+            name = part.strip()
+            if name and name not in items:
+                items.append(name)
+    return items or ["patora"]
+
+
+def configured_internal_domains() -> set[str]:
+    """Return lowercased internal domains owned by our mail servers."""
+    settings = get_settings()
+    domains = {
+        part.strip().lower().lstrip("@")
+        for part in str(settings.mail_internal_domains or "").split(",")
+        if part.strip()
+    }
+    return domains or {"fi.mdp.edu.ar"}
+
+
+def configured_roundcube_paths() -> list[str]:
+    """Return lowercased URL/path markers that identify Roundcube webmail traffic."""
+    settings = get_settings()
+    items = [
+        part.strip().lower()
+        for part in str(settings.mail_roundcube_paths or "").split(",")
+        if part.strip()
+    ]
+    return items or ["/webmail", "/roundcube", "_task=login", "_action=send"]
 
 
 def clean_srcuser(value: str | None) -> str:
@@ -98,16 +137,36 @@ def extract_user_from_log(full_log: str | None) -> str:
 
 
 def extract_protocol(full_log: str | None) -> str:
-    """Extract Dovecot daemon/protocol token (e.g. imap-login, pop3-login)."""
+    """Extract Dovecot/Postfix daemon token (e.g. imap-login, pop3-login, smtpd)."""
     if not full_log:
         return ""
-    match = _PROTO_RE.search(full_log)
-    return match.group(1).lower() if match else ""
+    dovecot_m = re.search(r"\bdovecot:\s*([a-z0-9_-]+)(?:[:(])", full_log, re.IGNORECASE)
+    if dovecot_m:
+        return dovecot_m.group(1).lower()
+    postfix_m = re.search(r"\bpostfix/([a-z0-9_-]+)\[", full_log, re.IGNORECASE)
+    if postfix_m:
+        return f"postfix/{postfix_m.group(1).lower()}"
+    return ""
 
 
 def rule_label(rule_id: str, fallback: str = "") -> str:
-    """Human-friendly Spanish label for known Dovecot rules."""
+    """Human-friendly Spanish label for known mail rules."""
     return RULE_LABELS.get(str(rule_id), fallback or f"Regla {rule_id}")
+
+
+def infer_mail_service(
+    rule_id: str,
+    groups: list[str] | None = None,
+    decoder: str = "",
+    program: str = "",
+) -> str:
+    """Identify whether a mail rule belongs to Postfix or Dovecot."""
+    haystack = " ".join([*(groups or []), decoder or "", program or ""]).lower()
+    if "postfix" in haystack or str(rule_id).startswith("33"):
+        return "Postfix"
+    if "dovecot" in haystack or str(rule_id).startswith("97") or str(rule_id) == "100101":
+        return "Dovecot"
+    return "Mail"
 
 
 def interval_for_minutes(minutes: int) -> str:
@@ -127,28 +186,12 @@ def classify_pattern(attempts: int, distinct_ips: int) -> dict[str, Any]:
     """Classify account attack pattern heuristically from attempts and unique IPs."""
     ratio = round(attempts / distinct_ips, 1) if distinct_ips > 0 else float(attempts)
     if distinct_ips >= 10 and ratio <= 3.0:
-        return {
-            "pattern": "distributed",
-            "pattern_label": "Distribuido",
-            "ratio": ratio,
-        }
+        return {"pattern": "distributed", "pattern_label": "Distribuido", "ratio": ratio}
     if attempts >= 20 and ratio >= 10.0:
-        return {
-            "pattern": "brute_force",
-            "pattern_label": "Fuerza bruta",
-            "ratio": ratio,
-        }
+        return {"pattern": "brute_force", "pattern_label": "Fuerza bruta", "ratio": ratio}
     if attempts >= 15 and distinct_ips >= 3:
-        return {
-            "pattern": "mixed",
-            "pattern_label": "Mixto",
-            "ratio": ratio,
-        }
-    return {
-        "pattern": "low_volume",
-        "pattern_label": "Bajo volumen",
-        "ratio": ratio,
-    }
+        return {"pattern": "mixed", "pattern_label": "Mixto", "ratio": ratio}
+    return {"pattern": "low_volume", "pattern_label": "Bajo volumen", "ratio": ratio}
 
 
 def window(minutes: int) -> dict[str, str]:
@@ -197,23 +240,85 @@ def _country_from_source(source: dict[str, Any], ip: str) -> str:
     return local_name
 
 
-def _auth_filter(include_local: bool) -> dict[str, Any]:
-    if include_local:
-        return {"terms": {"rule.id": list(AUTH_FAILURE_RULES)}}
+def _agent_filter(agent: str = "") -> list[dict[str, Any]]:
+    """Return agent filter clauses; empty agent searches across all mail servers."""
+    clean = (agent or "").strip()
+    if clean:
+        return [{"term": {"agent.name": clean}}]
+    return []
+
+
+def _mail_auth_failure_clause() -> dict[str, Any]:
+    """Match Dovecot + Postfix auth failure rules (including 3332), excluding OS sshd."""
     return {
         "bool": {
-            "filter": [{"terms": {"rule.id": list(AUTH_FAILURE_RULES)}}],
+            "should": [
+                {"terms": {"rule.id": list(AUTH_FAILURE_RULES)}},
+                {
+                    "bool": {
+                        "filter": [
+                            {"terms": {"rule.groups": list(MAIL_GROUPS)}},
+                            {"terms": {"rule.groups": list(AUTH_GROUPS)}},
+                        ],
+                        "must_not": [
+                            {"terms": {"rule.id": list(CORRELATION_RULES)}},
+                            {"term": {"rule.id": SUCCESS_RULE}},
+                            {"terms": {"rule.groups": ["sshd"]}},
+                        ],
+                    }
+                },
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
+def _mail_auth_all_clause() -> dict[str, Any]:
+    """Match all mail auth failure rules plus correlation rules (9751, 100101)."""
+    return {
+        "bool": {
+            "should": [
+                _mail_auth_failure_clause(),
+                {"terms": {"rule.id": list(CORRELATION_RULES)}},
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
+def _auth_filter(include_local: bool, agent: str = "") -> dict[str, Any]:
+    filters: list[dict[str, Any]] = [_mail_auth_failure_clause(), *_agent_filter(agent)]
+    if include_local:
+        return {"bool": {"filter": filters}}
+    return {
+        "bool": {
+            "filter": filters,
             "must_not": [{"terms": {"data.srcip": list(LOCAL_IPS)}}],
         }
     }
 
 
-def _location_filter() -> dict[str, Any]:
+def _coverage_scope_filter(agent: str = "") -> dict[str, Any]:
+    """Scope for coverage/liveness: supports patora, multi-server and optional location prefix."""
     settings = get_settings()
+    clean_agent = (agent or "").strip()
     prefix = settings.mail_log_location_prefix.strip()
+    clauses: list[dict[str, Any]] = []
+    if clean_agent:
+        clauses.append({"term": {"agent.name": clean_agent}})
+    else:
+        clauses.append({
+            "bool": {
+                "should": [
+                    {"terms": {"agent.name": configured_mail_agents()}},
+                    {"terms": {"rule.groups": list(MAIL_GROUPS)}},
+                ],
+                "minimum_should_match": 1,
+            }
+        })
     if prefix:
-        return {"prefix": {"location": prefix}}
-    return {"term": {"agent.name": settings.mail_agent_name}}
+        clauses.append({"prefix": {"location": prefix}})
+    return {"bool": {"filter": clauses}}
 
 
 def _total_hits(raw: dict[str, Any]) -> int:
@@ -238,12 +343,14 @@ async def _cached(key: tuple[Any, ...], producer) -> dict[str, Any]:
         return data
 
 
-def alerts_index_for_minutes(minutes: int, *, anchor: datetime | None = None) -> str:
-    """Target only the daily wazuh-alerts-4.x-YYYY.MM.DD indices covering the window.
-
-    Avoids opening dozens/hundreds of historical shards on low-RAM Wazuh Indexer nodes.
-    Includes a 6-hour margin on both ends for timezone / rollover safety.
-    """
+def _daily_indices_for_minutes(
+    prefix: str,
+    fallback: str,
+    minutes: int,
+    *,
+    anchor: datetime | None = None,
+) -> str:
+    """Target only daily YYYY.MM.DD indices covering [now - minutes - 6h, now + 6h]."""
     end = (anchor or datetime.now(timezone.utc)).astimezone(timezone.utc)
     start = end - timedelta(minutes=minutes) - timedelta(hours=6)
     end_pad = end + timedelta(hours=6)
@@ -251,11 +358,19 @@ def alerts_index_for_minutes(minutes: int, *, anchor: datetime | None = None) ->
     cursor = start.date()
     last_day = end_pad.date()
     while cursor <= last_day:
-        days.append(f"{ALERTS_PREFIX}{cursor.strftime('%Y.%m.%d')}")
+        days.append(f"{prefix}{cursor.strftime('%Y.%m.%d')}")
         cursor += timedelta(days=1)
     if not days or len(days) > 35:
-        return ALERTS
+        return fallback
     return ",".join(days)
+
+
+def alerts_index_for_minutes(minutes: int, *, anchor: datetime | None = None) -> str:
+    return _daily_indices_for_minutes(ALERTS_PREFIX, ALERTS, minutes, anchor=anchor)
+
+
+def archives_index_for_minutes(minutes: int, *, anchor: datetime | None = None) -> str:
+    return _daily_indices_for_minutes(ARCHIVES_PREFIX, ARCHIVES, minutes, anchor=anchor)
 
 
 def _format_indexer_http_error(status_code: int, body_text: str) -> str:
@@ -270,19 +385,13 @@ def _format_indexer_http_error(status_code: int, body_text: str) -> str:
     return f"Wazuh Indexer HTTP {status_code}: {snippet}"
 
 
-async def _search_alerts(
-    body: dict[str, Any],
-    *,
-    index: str | None = None,
-) -> dict[str, Any]:
-    """Execute a read-only search on targeted daily alert indices with transient retry."""
+async def _search_index(target_index: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Execute a read-only OpenSearch query with transient retry and clean 404/429 handling."""
     client = get_indexer_client()
     if not client.is_configured():
         raise RuntimeError("Wazuh Indexer sin configurar (WAZUH_INDEXER_URL vacío)")
 
-    target_index = index or ALERTS
     params = {"ignore_unavailable": "true", "allow_no_indices": "true"}
-
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
@@ -317,6 +426,14 @@ async def _search_alerts(
     raise RuntimeError(f"No se pudo consultar Wazuh Indexer: {last_exc}")
 
 
+async def _search_alerts(body: dict[str, Any], *, index: str | None = None) -> dict[str, Any]:
+    return await _search_index(index or ALERTS, body)
+
+
+async def _search_archives(body: dict[str, Any], *, index: str | None = None) -> dict[str, Any]:
+    return await _search_index(index or ARCHIVES, body)
+
+
 def _merge_timelines(
     primary_buckets: list[dict[str, Any]],
     local_buckets: list[dict[str, Any]],
@@ -348,6 +465,7 @@ async def _fetch_geo_origin(
     top_ip_keys: list[str],
     *,
     index: str,
+    agent: str = "",
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Build foreign-IP breakdown + per-IP countries in isolation so mapping quirks never break overview."""
     settings = get_settings()
@@ -373,8 +491,8 @@ async def _fetch_geo_origin(
             ip_countries,
         )
 
-    # 1. Primary path: Wazuh Indexer GeoLocation (try country_name, then .keyword on mapping error)
     geo_errors: list[str] = []
+    auth_clause = _auth_filter(include_local, agent)
     for country_field in ("GeoLocation.country_name", "GeoLocation.country_name.keyword"):
         try:
             aggs: dict[str, Any] = {
@@ -392,9 +510,7 @@ async def _fetch_geo_origin(
                     "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
                 },
                 "geo_missing": {
-                    "filter": {
-                        "bool": {"must_not": [{"exists": {"field": country_field}}]}
-                    },
+                    "filter": {"bool": {"must_not": [{"exists": {"field": country_field}}]}},
                     "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
                 },
                 "top_countries": {
@@ -413,11 +529,14 @@ async def _fetch_geo_origin(
                     },
                 }
 
-            raw_geo = await _search_alerts({
-                "size": 0,
-                "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local)]}},
-                "aggs": aggs,
-            }, index=index)
+            raw_geo = await _search_alerts(
+                {
+                    "size": 0,
+                    "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, auth_clause]}},
+                    "aggs": aggs,
+                },
+                index=index,
+            )
             ga = raw_geo.get("aggregations") or {}
             ar_ips = int(((ga.get("geo_home") or {}).get("ips") or {}).get("value") or 0)
             foreign_ips = int(((ga.get("geo_foreign") or {}).get("ips") or {}).get("value") or 0)
@@ -460,20 +579,21 @@ async def _fetch_geo_origin(
                     },
                     ip_countries,
                 )
-            # Query succeeded cleanly with 0 GeoLocation data -> no need to try .keyword
             break
         except Exception as exc:
             geo_errors.append(f"{country_field}: {str(exc)[:120]}")
             continue
 
-    # 2. Fallback path: local GeoIPService (MaxMind .mmdb) if installed
     if _geoip_db_loaded():
         try:
-            raw_ips = await _search_alerts({
-                "size": 0,
-                "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local)]}},
-                "aggs": {"ips": {"terms": {"field": "data.srcip", "size": 2000}}},
-            }, index=index)
+            raw_ips = await _search_alerts(
+                {
+                    "size": 0,
+                    "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, auth_clause]}},
+                    "aggs": {"ips": {"terms": {"field": "data.srcip", "size": 2000}}},
+                },
+                index=index,
+            )
             ip_buckets = ((raw_ips.get("aggregations") or {}).get("ips") or {}).get("buckets") or []
             home_count = 0
             foreign_count = 0
@@ -523,7 +643,6 @@ async def _fetch_geo_origin(
         except Exception as exc:
             geo_errors.append(f"GeoIP local: {str(exc)[:100]}")
 
-    # 3. Graceful degradation: neither Wazuh GeoLocation nor local GeoLite2 available
     note = "GeoLocation no disponible en Wazuh Indexer ni base GeoLite2 local en NetShield."
     if geo_errors:
         note = f"GeoLocation no disponible ({geo_errors[-1]})."
@@ -545,20 +664,83 @@ async def _fetch_geo_origin(
     )
 
 
-async def overview(minutes: int = 5, include_local: bool = False) -> dict[str, Any]:
+def _parse_rule_breakdown_bucket(
+    bucket: dict[str, Any],
+    total_failures: int,
+    *,
+    is_correlation: bool,
+) -> dict[str, Any]:
+    rid = str(bucket.get("key") or "")
+    count = int(bucket.get("doc_count") or 0)
+    sample_hits = (((bucket.get("sample") or {}).get("hits") or {}).get("hits") or [])
+    sample_src = (sample_hits[0].get("_source") or {}) if sample_hits else {}
+    s_rule = sample_src.get("rule") or {}
+    groups = [str(g) for g in (s_rule.get("groups") or [])]
+    decoder = str((sample_src.get("decoder") or {}).get("name") or "")
+    program = str((sample_src.get("predecoder") or {}).get("program_name") or "")
+    description = str(s_rule.get("description") or "") or rule_label(rid)
+    return {
+        "rule_id": rid,
+        "label": rule_label(rid, description),
+        "description": description,
+        "service": infer_mail_service(rid, groups, decoder, program),
+        "level": int(s_rule.get("level") or 0),
+        "groups": groups,
+        "decoder": decoder,
+        "is_correlation": is_correlation,
+        "count": count,
+        "percent": (
+            round(100.0 * count / total_failures, 1)
+            if (total_failures > 0 and not is_correlation)
+            else 0.0
+        ),
+        "distinct_ips": int((bucket.get("ips_distintas") or {}).get("value") or 0),
+        "last_at": (bucket.get("last") or {}).get("value_as_string"),
+    }
+
+
+async def overview(
+    minutes: int = 5,
+    include_local: bool = False,
+    agent: str = "",
+) -> dict[str, Any]:
     """Main dashboard payload for Servidor de mail."""
+    clean_agent = (agent or "").strip()
     return await _cached(
-        ("overview", minutes, include_local),
-        lambda: _overview_uncached(minutes, include_local),
+        ("overview", minutes, include_local, clean_agent),
+        lambda: _overview_uncached(minutes, include_local, clean_agent),
     )
 
 
-async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any]:
+async def _overview_uncached(
+    minutes: int,
+    include_local: bool,
+    agent: str,
+) -> dict[str, Any]:
     settings = get_settings()
     bounds = window(minutes)
     interval = interval_for_minutes(minutes)
     home_country = settings.mail_home_country
     target_index = alerts_index_for_minutes(minutes)
+    agent_filters = _agent_filter(agent)
+
+    rule_sample_agg = {
+        "ips_distintas": {"cardinality": {"field": "data.srcip"}},
+        "last": {"max": {"field": "timestamp"}},
+        "sample": {
+            "top_hits": {
+                "size": 1,
+                "sort": [{"timestamp": "desc"}],
+                "_source": [
+                    "rule.description",
+                    "rule.level",
+                    "rule.groups",
+                    "decoder.name",
+                    "predecoder.program_name",
+                ],
+            }
+        },
+    }
 
     body = {
         "size": 0,
@@ -566,23 +748,28 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         "query": {
             "bool": {
                 "filter": [
-                    {"terms": {"rule.id": list(AUTH_ALL_RULES)}},
+                    _mail_auth_all_clause(),
                     {"range": {"timestamp": bounds}},
+                    *agent_filters,
                 ]
             }
         },
         "aggs": {
+            "all_agents": {"terms": {"field": "agent.name", "size": 20}},
             "correlation": {
                 "filter": {"terms": {"rule.id": list(CORRELATION_RULES)}},
                 "aggs": {
-                    "by_rule": {"terms": {"field": "rule.id", "size": 10}},
+                    "by_rule": {
+                        "terms": {"field": "rule.id", "size": 15},
+                        "aggs": rule_sample_agg,
+                    },
                 },
             },
             "local_failures": {
                 "filter": {
                     "bool": {
                         "filter": [
-                            {"terms": {"rule.id": list(AUTH_FAILURE_RULES)}},
+                            _mail_auth_failure_clause(),
                             {"terms": {"data.srcip": list(LOCAL_IPS)}},
                         ]
                     }
@@ -613,7 +800,13 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
                             "time_zone": TIMEZONE_OFFSET,
                         }
                     },
-                    "by_rule": {"terms": {"field": "rule.id", "size": 10}},
+                    "by_rule": {
+                        "terms": {"field": "rule.id", "size": 25},
+                        "aggs": rule_sample_agg,
+                    },
+                    "without_user": {
+                        "filter": {"bool": {"must_not": [{"exists": {"field": "data.srcuser"}}]}}
+                    },
                     "top_mails": {
                         "terms": {"field": "data.srcuser", "size": 50},
                         "aggs": {
@@ -631,7 +824,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
                     },
                     "mails_unicos": {"cardinality": {"field": "data.srcuser"}},
                     "ips_unicas": {"cardinality": {"field": "data.srcip"}},
-                    "por_agente": {"terms": {"field": "agent.name", "size": 10}},
+                    "por_agente": {"terms": {"field": "agent.name", "size": 15}},
                 },
             },
         },
@@ -647,12 +840,23 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
     unique_accounts = int((auth.get("mails_unicos") or {}).get("value") or 0)
     unique_ips = int((auth.get("ips_unicas") or {}).get("value") or 0)
     local_total = int(local_agg.get("doc_count") or 0)
+    failures_without_user = int((auth.get("without_user") or {}).get("doc_count") or 0)
 
     rule_counts: dict[str, int] = {r: 0 for r in AUTH_ALL_RULES}
+    rules_breakdown: list[dict[str, Any]] = []
     for bucket in (auth.get("by_rule") or {}).get("buckets") or []:
-        rule_counts[str(bucket.get("key"))] = int(bucket.get("doc_count") or 0)
+        rid = str(bucket.get("key") or "")
+        if not rid:
+            continue
+        rule_counts[rid] = int(bucket.get("doc_count") or 0)
+        rules_breakdown.append(_parse_rule_breakdown_bucket(bucket, total_failures, is_correlation=False))
     for bucket in (corr_agg.get("by_rule") or {}).get("buckets") or []:
-        rule_counts[str(bucket.get("key"))] = int(bucket.get("doc_count") or 0)
+        rid = str(bucket.get("key") or "")
+        if not rid:
+            continue
+        rule_counts[rid] = int(bucket.get("doc_count") or 0)
+        rules_breakdown.append(_parse_rule_breakdown_bucket(bucket, total_failures, is_correlation=True))
+    rules_breakdown.sort(key=lambda row: (row["is_correlation"], -row["count"], row["rule_id"]))
 
     timeline = _merge_timelines(
         (auth.get("timeline") or {}).get("buckets") or [],
@@ -687,7 +891,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
     raw_top_ips = (auth.get("top_ips") or {}).get("buckets") or []
     top_ip_keys = [str(b.get("key") or "") for b in raw_top_ips if b.get("key")]
     geo_origin, ip_countries = await _fetch_geo_origin(
-        unique_ips, bounds, include_local, top_ip_keys, index=target_index,
+        unique_ips, bounds, include_local, top_ip_keys, index=target_index, agent=agent,
     )
 
     top_ips: list[dict[str, Any]] = []
@@ -729,8 +933,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         if clean_srcuser(str(b.get("key") or ""))
     ]
 
-    # Avoid firing heavy 7-day 9701 scans on every short overview load:
-    # reuse cached 7d compromises if already computed, otherwise prompt on-demand check in tab.
+    # Reuse cached 7d compromises if already warm; otherwise on-demand in Compromises tab.
     compromise_summary: dict[str, Any] = {
         "days": 7,
         "checked": False,
@@ -740,7 +943,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         "error": None,
         "diagnostics": [],
     }
-    cached_comp = _cache.get(("compromises", 7, False))
+    cached_comp = _cache.get(("compromises", 7, False, agent))
     if cached_comp and (datetime.now(timezone.utc) - cached_comp[0]).total_seconds() < CACHE_TTL_SECONDS * 4:
         comp = cached_comp[1]
         items = comp.get("possible_compromises") or []
@@ -758,6 +961,19 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         {"name": str(b.get("key") or ""), "events": int(b.get("doc_count") or 0)}
         for b in (auth.get("por_agente") or {}).get("buckets") or []
     ]
+    available_servers: list[str] = list(configured_mail_agents())
+    for bucket in (aggs.get("all_agents") or {}).get("buckets") or []:
+        name = str(bucket.get("key") or "").strip()
+        if name and name not in available_servers:
+            available_servers.append(name)
+    if agent and agent not in available_servers:
+        available_servers.append(agent)
+
+    active_server_label = (
+        agent
+        if agent
+        else (available_servers[0] if len(available_servers) == 1 else f"{len(available_servers)} servidores")
+    )
 
     diagnostics: list[str] = []
     if geo_origin.get("note"):
@@ -769,9 +985,12 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         "minutes": minutes,
         "interval": interval,
         "include_local": include_local,
-        "server_label": settings.mail_server_label,
-        "agent_label": settings.mail_agent_name,
+        "selected_agent": agent,
+        "available_servers": available_servers,
+        "server_label": active_server_label,
+        "agent_label": agent or ", ".join(available_servers),
         "total_failures": total_failures,
+        "failures_without_user": failures_without_user,
         "unique_accounts": unique_accounts,
         "distributed_accounts": distributed_count,
         "unique_ips": unique_ips,
@@ -780,6 +999,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         "local_failures_total": local_total,
         "local_accounts": local_accounts,
         "rule_counts": rule_counts,
+        "rules_breakdown": rules_breakdown,
         "geo_origin": geo_origin,
         "compromise_summary": compromise_summary,
         "timeline": timeline,
@@ -794,9 +1014,11 @@ async def account_detail(
     account: str,
     minutes: int = 5,
     include_local: bool = False,
+    agent: str = "",
 ) -> dict[str, Any]:
     """Detailed breakdown for a single account (without normalizing domains)."""
     cleaned = clean_srcuser(account)
+    clean_agent = (agent or "").strip()
     bounds = window(minutes)
     interval = interval_for_minutes(minutes)
     target_index = alerts_index_for_minutes(minutes)
@@ -804,48 +1026,44 @@ async def account_detail(
 
     base_filters: list[dict[str, Any]] = [
         {"range": {"timestamp": bounds}},
-        _auth_filter(include_local),
+        _auth_filter(include_local, clean_agent),
         {"terms": {"data.srcuser": variants}},
     ]
 
-    raw = await _search_alerts({
-        "size": 25,
-        "track_total_hits": True,
-        "sort": [{"timestamp": "desc"}],
-        "_source": [
-            "timestamp", "agent.name", "data.srcuser", "data.srcip",
-            "GeoLocation", "rule.id", "rule.description", "full_log",
-        ],
-        "query": {"bool": {"filter": base_filters}},
-        "aggs": {
-            "timeline": {
-                "date_histogram": {
-                    "field": "timestamp",
-                    "fixed_interval": interval,
-                    "min_doc_count": 0,
-                    "time_zone": TIMEZONE_OFFSET,
-                }
-            },
-            "ips_distintas": {"cardinality": {"field": "data.srcip"}},
-            "top_ips": {
-                "terms": {"field": "data.srcip", "size": 15},
-                "aggs": {
-                    "last": {"max": {"field": "timestamp"}},
+    raw = await _search_alerts(
+        {
+            "size": 25,
+            "track_total_hits": True,
+            "sort": [{"timestamp": "desc"}],
+            "_source": [
+                "timestamp", "agent.name", "data.srcuser", "data.srcip",
+                "GeoLocation", "rule.id", "rule.description", "full_log",
+            ],
+            "query": {"bool": {"filter": base_filters}},
+            "aggs": {
+                "timeline": {
+                    "date_histogram": {
+                        "field": "timestamp",
+                        "fixed_interval": interval,
+                        "min_doc_count": 0,
+                        "time_zone": TIMEZONE_OFFSET,
+                    }
                 },
+                "ips_distintas": {"cardinality": {"field": "data.srcip"}},
+                "top_ips": {
+                    "terms": {"field": "data.srcip", "size": 15},
+                    "aggs": {"last": {"max": {"field": "timestamp"}}},
+                },
+                "first": {"min": {"field": "timestamp"}},
+                "last": {"max": {"field": "timestamp"}},
             },
-            "first": {"min": {"field": "timestamp"}},
-            "last": {"max": {"field": "timestamp"}},
         },
-    }, index=target_index)
+        index=target_index,
+    )
 
     attempts = _total_hits(raw)
     if attempts == 0:
-        return {
-            "found": False,
-            "account": cleaned,
-            "minutes": minutes,
-            "interval": interval,
-        }
+        return {"found": False, "account": cleaned, "minutes": minutes, "interval": interval}
 
     aggs = raw.get("aggregations") or {}
     distinct_ips = int((aggs.get("ips_distintas") or {}).get("value") or 0)
@@ -892,26 +1110,29 @@ async def account_detail(
             "last_at": (bucket.get("last") or {}).get("value_as_string"),
         })
 
-    # Check 9701 successes for this account over last 7 days from attacking IPs
     attacker_ip_set = {row["ip"] for row in top_ips if not _is_local_ip(row["ip"])}
     compromise_hits: list[dict[str, Any]] = []
     compromise_note: str | None = None
     if attacker_ip_set:
         try:
-            raw_9701 = await _search_alerts({
-                "size": 50,
-                "sort": [{"timestamp": "desc"}],
-                "_source": ["timestamp", "data.srcuser", "data.srcip", "GeoLocation", "full_log"],
-                "query": {
-                    "bool": {
-                        "filter": [
-                            {"term": {"rule.id": SUCCESS_RULE}},
-                            {"terms": {"data.srcuser": variants}},
-                            {"range": {"timestamp": window(7 * 24 * 60)}},
-                        ]
-                    }
+            raw_9701 = await _search_alerts(
+                {
+                    "size": 50,
+                    "sort": [{"timestamp": "desc"}],
+                    "_source": ["timestamp", "data.srcuser", "data.srcip", "GeoLocation", "full_log"],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {"term": {"rule.id": SUCCESS_RULE}},
+                                {"terms": {"data.srcuser": variants}},
+                                {"range": {"timestamp": window(7 * 24 * 60)}},
+                                *_agent_filter(clean_agent),
+                            ]
+                        }
+                    },
                 },
-            }, index=alerts_index_for_minutes(7 * 24 * 60))
+                index=alerts_index_for_minutes(7 * 24 * 60),
+            )
             used_log_fallback = False
             for hit in (raw_9701.get("hits") or {}).get("hits") or []:
                 src = hit.get("_source") or {}
@@ -934,10 +1155,7 @@ async def account_detail(
             compromise_note = f"No se pudo verificar 9701 para esta cuenta: {str(exc)[:120]}"
 
     timeline = [
-        {
-            "at": b.get("key_as_string") or "",
-            "failures": int(b.get("doc_count") or 0),
-        }
+        {"at": b.get("key_as_string") or "", "failures": int(b.get("doc_count") or 0)}
         for b in (aggs.get("timeline") or {}).get("buckets") or []
     ]
 
@@ -970,13 +1188,18 @@ async def events(
     rule_id: str = "",
     page: int = 1,
     page_size: int = 25,
+    agent: str = "",
 ) -> dict[str, Any]:
     """Paginated, filterable table of recent auth-failure & correlation alerts."""
     bounds = window(minutes)
-    rules = [rule_id] if rule_id in AUTH_ALL_RULES else list(AUTH_ALL_RULES)
+    clean_rule = (rule_id or "").strip()
+    rule_clause: dict[str, Any] = (
+        {"term": {"rule.id": clean_rule}} if clean_rule else _mail_auth_all_clause()
+    )
     filters: list[dict[str, Any]] = [
-        {"terms": {"rule.id": rules}},
+        rule_clause,
         {"range": {"timestamp": bounds}},
+        *_agent_filter(agent),
     ]
     must_not: list[dict[str, Any]] = []
     if not include_local and not ip:
@@ -992,17 +1215,20 @@ async def events(
         query["bool"]["must_not"] = must_not
 
     offset = (page - 1) * page_size
-    raw = await _search_alerts({
-        "from": offset,
-        "size": page_size,
-        "track_total_hits": True,
-        "sort": [{"timestamp": "desc"}],
-        "_source": [
-            "timestamp", "agent.name", "location", "data.srcuser", "data.srcip",
-            "GeoLocation", "rule.id", "rule.level", "rule.description", "full_log",
-        ],
-        "query": query,
-    }, index=alerts_index_for_minutes(minutes))
+    raw = await _search_alerts(
+        {
+            "from": offset,
+            "size": page_size,
+            "track_total_hits": True,
+            "sort": [{"timestamp": "desc"}],
+            "_source": [
+                "timestamp", "agent.name", "location", "data.srcuser", "data.srcip",
+                "GeoLocation", "rule.id", "rule.level", "rule.description", "full_log",
+            ],
+            "query": query,
+        },
+        index=alerts_index_for_minutes(minutes),
+    )
 
     items = []
     for hit in (raw.get("hits") or {}).get("hits") or []:
@@ -1034,35 +1260,51 @@ async def events(
     }
 
 
-async def compromises(days: int = 7, include_local: bool = False) -> dict[str, Any]:
+async def compromises(
+    days: int = 7,
+    include_local: bool = False,
+    agent: str = "",
+) -> dict[str, Any]:
     """Cross-check attacker IPs against 9701 successes + detect foreign 9701 logins."""
+    clean_agent = (agent or "").strip()
     return await _cached(
-        ("compromises", days, include_local),
-        lambda: _compromises_uncached(days, include_local),
+        ("compromises", days, include_local, clean_agent),
+        lambda: _compromises_uncached(days, include_local, clean_agent),
     )
 
 
-async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any]:
+async def _compromises_uncached(
+    days: int,
+    include_local: bool,
+    agent: str,
+) -> dict[str, Any]:
     settings = get_settings()
     home_country = settings.mail_home_country
     home_code = settings.mail_home_country_code.upper()
     window_minutes = days * 24 * 60
     bounds = window(window_minutes)
     target_index = alerts_index_for_minutes(window_minutes)
+    agent_filters = _agent_filter(agent)
     diagnostics: list[str] = []
 
-    # 1. Gather attacking IPs from 9705/9707 over the window (capped at 500 for safe terms filter)
-    raw_attackers = await _search_alerts({
-        "size": 0,
-        "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local)]}},
-        "aggs": {
-            "ips_unicas": {"cardinality": {"field": "data.srcip"}},
-            "top_ips": {
-                "terms": {"field": "data.srcip", "size": 500},
-                "aggs": {"last": {"max": {"field": "timestamp"}}},
+    raw_attackers = await _search_alerts(
+        {
+            "size": 0,
+            "query": {
+                "bool": {
+                    "filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local, agent)]
+                }
+            },
+            "aggs": {
+                "ips_unicas": {"cardinality": {"field": "data.srcip"}},
+                "top_ips": {
+                    "terms": {"field": "data.srcip", "size": 500},
+                    "aggs": {"last": {"max": {"field": "timestamp"}}},
+                },
             },
         },
-    }, index=target_index)
+        index=target_index,
+    )
     att_aggs = raw_attackers.get("aggregations") or {}
     total_attacker_ips = int((att_aggs.get("ips_unicas") or {}).get("value") or 0)
     attacker_meta: dict[str, dict[str, Any]] = {}
@@ -1078,51 +1320,57 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
             f"Cruce evaluado sobre las top {len(attacker_meta)} de {total_attacker_ips} IPs atacantes."
         )
 
-    # 2. Probe 9701 field availability (srcip + GeoLocation) in a single size:0 query
-    raw_probe = await _search_alerts({
-        "size": 0,
-        "track_total_hits": True,
-        "query": {
-            "bool": {
-                "filter": [
-                    {"term": {"rule.id": SUCCESS_RULE}},
-                    {"range": {"timestamp": bounds}},
-                ]
-            }
+    raw_probe = await _search_alerts(
+        {
+            "size": 0,
+            "track_total_hits": True,
+            "query": {
+                "bool": {
+                    "filter": [
+                        {"term": {"rule.id": SUCCESS_RULE}},
+                        {"range": {"timestamp": bounds}},
+                        *agent_filters,
+                    ]
+                }
+            },
+            "aggs": {
+                "with_srcip": {"filter": {"exists": {"field": "data.srcip"}}},
+                "with_geo": {"filter": {"exists": {"field": "GeoLocation.country_name"}}},
+            },
         },
-        "aggs": {
-            "with_srcip": {"filter": {"exists": {"field": "data.srcip"}}},
-            "with_geo": {"filter": {"exists": {"field": "GeoLocation.country_name"}}},
-        },
-    }, index=target_index)
+        index=target_index,
+    )
     total_9701 = _total_hits(raw_probe)
     probe_aggs = raw_probe.get("aggregations") or {}
     with_srcip_9701 = int((probe_aggs.get("with_srcip") or {}).get("doc_count") or 0)
     with_geo_9701 = int((probe_aggs.get("with_geo") or {}).get("doc_count") or 0)
 
-    # 3. Block A: Possible compromises (9701 from attacking IPs)
     possible_compromises: list[dict[str, Any]] = []
     used_rip_fallback = False
 
     if attacker_meta and total_9701 > 0:
         if with_srcip_9701 > 0:
-            raw_comp = await _search_alerts({
-                "size": 50,
-                "sort": [{"timestamp": "desc"}],
-                "_source": [
-                    "timestamp", "data.srcuser", "data.srcip",
-                    "GeoLocation", "agent.name", "full_log",
-                ],
-                "query": {
-                    "bool": {
-                        "filter": [
-                            {"term": {"rule.id": SUCCESS_RULE}},
-                            {"terms": {"data.srcip": list(attacker_meta.keys())}},
-                            {"range": {"timestamp": bounds}},
-                        ]
-                    }
+            raw_comp = await _search_alerts(
+                {
+                    "size": 50,
+                    "sort": [{"timestamp": "desc"}],
+                    "_source": [
+                        "timestamp", "data.srcuser", "data.srcip",
+                        "GeoLocation", "agent.name", "full_log",
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {"term": {"rule.id": SUCCESS_RULE}},
+                                {"terms": {"data.srcip": list(attacker_meta.keys())}},
+                                {"range": {"timestamp": bounds}},
+                                *agent_filters,
+                            ]
+                        }
+                    },
                 },
-            }, index=target_index)
+                index=target_index,
+            )
             for hit in (raw_comp.get("hits") or {}).get("hits") or []:
                 src = hit.get("_source") or {}
                 data = src.get("data") or {}
@@ -1140,24 +1388,27 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                     "full_log": str(src.get("full_log") or ""),
                 })
         else:
-            # Defensive fallback: 9701 did not decode data.srcip -> scan recent 9701 full_log for rip=
             used_rip_fallback = True
             diagnostics.append(
                 "Regla 9701 no decodifica data.srcip en Wazuh; se extrajo rip= desde full_log (últimos 500 logins)."
             )
-            raw_recent_9701 = await _search_alerts({
-                "size": 500,
-                "sort": [{"timestamp": "desc"}],
-                "_source": ["timestamp", "data.srcuser", "GeoLocation", "full_log"],
-                "query": {
-                    "bool": {
-                        "filter": [
-                            {"term": {"rule.id": SUCCESS_RULE}},
-                            {"range": {"timestamp": bounds}},
-                        ]
-                    }
+            raw_recent_9701 = await _search_alerts(
+                {
+                    "size": 500,
+                    "sort": [{"timestamp": "desc"}],
+                    "_source": ["timestamp", "data.srcuser", "GeoLocation", "full_log"],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {"term": {"rule.id": SUCCESS_RULE}},
+                                {"range": {"timestamp": bounds}},
+                                *agent_filters,
+                            ]
+                        }
+                    },
                 },
-            }, index=target_index)
+                index=target_index,
+            )
             for hit in (raw_recent_9701.get("hits") or {}).get("hits") or []:
                 src = hit.get("_source") or {}
                 full_log = str(src.get("full_log") or "")
@@ -1179,7 +1430,6 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                 if len(possible_compromises) >= 50:
                     break
 
-    # 4. Block B: Successful logins (9701) from outside Argentina (post-phishing signal)
     foreign_logins: list[dict[str, Any]] = []
     foreign_total = 0
     foreign_countries: list[dict[str, Any]] = []
@@ -1194,28 +1444,32 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                 f_must_not: list[dict[str, Any]] = [{"term": {country_field: home_country}}]
                 if not include_local:
                     f_must_not.append({"terms": {"data.srcip": list(LOCAL_IPS)}})
-                raw_foreign = await _search_alerts({
-                    "size": 50,
-                    "track_total_hits": True,
-                    "sort": [{"timestamp": "desc"}],
-                    "_source": ["timestamp", "data.srcuser", "data.srcip", "GeoLocation", "full_log"],
-                    "query": {
-                        "bool": {
-                            "filter": [
-                                {"term": {"rule.id": SUCCESS_RULE}},
-                                {"range": {"timestamp": bounds}},
-                                {"exists": {"field": country_field}},
-                            ],
-                            "must_not": f_must_not,
-                        }
+                raw_foreign = await _search_alerts(
+                    {
+                        "size": 50,
+                        "track_total_hits": True,
+                        "sort": [{"timestamp": "desc"}],
+                        "_source": ["timestamp", "data.srcuser", "data.srcip", "GeoLocation", "full_log"],
+                        "query": {
+                            "bool": {
+                                "filter": [
+                                    {"term": {"rule.id": SUCCESS_RULE}},
+                                    {"range": {"timestamp": bounds}},
+                                    {"exists": {"field": country_field}},
+                                    *agent_filters,
+                                ],
+                                "must_not": f_must_not,
+                            }
+                        },
+                        "aggs": {
+                            "countries": {
+                                "terms": {"field": country_field, "size": 10},
+                                "aggs": {"accounts": {"cardinality": {"field": "data.srcuser"}}},
+                            }
+                        },
                     },
-                    "aggs": {
-                        "countries": {
-                            "terms": {"field": country_field, "size": 10},
-                            "aggs": {"accounts": {"cardinality": {"field": "data.srcuser"}}},
-                        }
-                    },
-                }, index=target_index)
+                    index=target_index,
+                )
                 foreign_geo_source = "wazuh_geolocation"
                 break
             except Exception as exc:
@@ -1247,19 +1501,23 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
         diagnostics.append(
             "9701 no trajo GeoLocation desde Wazuh; accesos del exterior evaluados con GeoLite2 local (últimos 500 logins)."
         )
-        raw_recent_9701 = await _search_alerts({
-            "size": 500,
-            "sort": [{"timestamp": "desc"}],
-            "_source": ["timestamp", "data.srcuser", "data.srcip", "full_log"],
-            "query": {
-                "bool": {
-                    "filter": [
-                        {"term": {"rule.id": SUCCESS_RULE}},
-                        {"range": {"timestamp": bounds}},
-                    ]
-                }
+        raw_recent_9701 = await _search_alerts(
+            {
+                "size": 500,
+                "sort": [{"timestamp": "desc"}],
+                "_source": ["timestamp", "data.srcuser", "data.srcip", "full_log"],
+                "query": {
+                    "bool": {
+                        "filter": [
+                            {"term": {"rule.id": SUCCESS_RULE}},
+                            {"range": {"timestamp": bounds}},
+                            *agent_filters,
+                        ]
+                    }
+                },
             },
-        }, index=target_index)
+            index=target_index,
+        )
         by_country: dict[str, dict[str, Any]] = {}
         for hit in (raw_recent_9701.get("hits") or {}).get("hits") or []:
             src = hit.get("_source") or {}
@@ -1302,6 +1560,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
     return {
         "days": days,
         "include_local": include_local,
+        "selected_agent": agent,
         "home_country": home_country,
         "total_9701": total_9701,
         "with_srcip_9701": with_srcip_9701,
@@ -1316,78 +1575,78 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
     }
 
 
-async def smtp_postfix(minutes: int = 5) -> dict[str, Any]:
-    """Postfix / SMTP alerts observed in /var/log/wazuh-patora/mail-*.log."""
+async def smtp_postfix(minutes: int = 5, agent: str = "") -> dict[str, Any]:
+    """Postfix / SMTP alerts observed on mail agents (patora + future servers)."""
+    clean_agent = (agent or "").strip()
     return await _cached(
-        ("smtp", minutes),
-        lambda: _smtp_postfix_uncached(minutes),
+        ("smtp", minutes, clean_agent),
+        lambda: _smtp_postfix_uncached(minutes, clean_agent),
     )
 
 
-async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
+async def _smtp_postfix_uncached(minutes: int, agent: str) -> dict[str, Any]:
     settings = get_settings()
     bounds = window(minutes)
     interval = interval_for_minutes(minutes)
 
-    query = {
-        "bool": {
-            "filter": [
-                {"range": {"timestamp": bounds}},
-                _location_filter(),
-                {
-                    "bool": {
-                        "should": [
-                            {"term": {"rule.groups": "postfix"}},
-                            {"term": {"decoder.name": "postfix"}},
-                            {"prefix": {"predecoder.program_name": "postfix"}},
-                        ],
-                        "minimum_should_match": 1,
+    filters: list[dict[str, Any]] = [
+        {"range": {"timestamp": bounds}},
+        *_agent_filter(agent),
+        {
+            "bool": {
+                "should": [
+                    {"term": {"rule.groups": "postfix"}},
+                    {"term": {"decoder.name": "postfix"}},
+                    {"prefix": {"predecoder.program_name": "postfix"}},
+                ],
+                "minimum_should_match": 1,
+            }
+        },
+    ]
+    if settings.mail_log_location_prefix.strip():
+        filters.append({"prefix": {"location": settings.mail_log_location_prefix.strip()}})
+
+    raw = await _search_alerts(
+        {
+            "size": 50,
+            "track_total_hits": True,
+            "sort": [{"timestamp": "desc"}],
+            "_source": [
+                "timestamp", "agent.name", "location", "data.srcip", "data.srcuser",
+                "GeoLocation", "rule.id", "rule.level", "rule.description", "rule.groups", "full_log",
+            ],
+            "query": {"bool": {"filter": filters}},
+            "aggs": {
+                "timeline": {
+                    "date_histogram": {
+                        "field": "timestamp",
+                        "fixed_interval": interval,
+                        "min_doc_count": 0,
+                        "time_zone": TIMEZONE_OFFSET,
                     }
                 },
-            ]
-        }
-    }
-
-    raw = await _search_alerts({
-        "size": 50,
-        "track_total_hits": True,
-        "sort": [{"timestamp": "desc"}],
-        "_source": [
-            "timestamp", "agent.name", "location", "data.srcip", "data.srcuser",
-            "GeoLocation", "rule.id", "rule.level", "rule.description", "rule.groups", "full_log",
-        ],
-        "query": query,
-        "aggs": {
-            "timeline": {
-                "date_histogram": {
-                    "field": "timestamp",
-                    "fixed_interval": interval,
-                    "min_doc_count": 0,
-                    "time_zone": TIMEZONE_OFFSET,
-                }
-            },
-            "ips_unicas": {"cardinality": {"field": "data.srcip"}},
-            "by_rule": {
-                "terms": {"field": "rule.id", "size": 25},
-                "aggs": {
-                    "last": {"max": {"field": "timestamp"}},
-                    "sample": {
-                        "top_hits": {
-                            "size": 1,
-                            "sort": [{"timestamp": "desc"}],
-                            "_source": ["rule.description", "rule.level", "rule.groups"],
-                        }
+                "ips_unicas": {"cardinality": {"field": "data.srcip"}},
+                "by_rule": {
+                    "terms": {"field": "rule.id", "size": 25},
+                    "aggs": {
+                        "last": {"max": {"field": "timestamp"}},
+                        "sample": {
+                            "top_hits": {
+                                "size": 1,
+                                "sort": [{"timestamp": "desc"}],
+                                "_source": ["rule.description", "rule.level", "rule.groups"],
+                            }
+                        },
                     },
                 },
-            },
-            "top_ips": {
-                "terms": {"field": "data.srcip", "size": 20},
-                "aggs": {
-                    "last": {"max": {"field": "timestamp"}},
+                "top_ips": {
+                    "terms": {"field": "data.srcip", "size": 20},
+                    "aggs": {"last": {"max": {"field": "timestamp"}}},
                 },
             },
         },
-    }, index=alerts_index_for_minutes(minutes))
+        index=alerts_index_for_minutes(minutes),
+    )
 
     aggs = raw.get("aggregations") or {}
     total = _total_hits(raw)
@@ -1419,6 +1678,7 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
             recent_countries[ip] = country
         recent.append({
             "at": src.get("timestamp"),
+            "agent_name": (src.get("agent") or {}).get("name"),
             "ip": ip or None,
             "country": country or None,
             "user": clean_srcuser(data.get("srcuser")) or None,
@@ -1452,6 +1712,7 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
     return {
         "minutes": minutes,
         "interval": interval,
+        "selected_agent": agent,
         "location_prefix": settings.mail_log_location_prefix,
         "total": total,
         "unique_ips": unique_ips,
@@ -1462,68 +1723,65 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
     }
 
 
-async def coverage(minutes: int = 5) -> dict[str, Any]:
-    """Log ingestion health (loki/patora, including 9706 heartbeat) and rule radar."""
+async def coverage(minutes: int = 5, agent: str = "") -> dict[str, Any]:
+    """Log ingestion health (patora + future servers, 9706 heartbeat) and rule radar."""
+    clean_agent = (agent or "").strip()
     return await _cached(
-        ("coverage", minutes),
-        lambda: _coverage_uncached(minutes),
+        ("coverage", minutes, clean_agent),
+        lambda: _coverage_uncached(minutes, clean_agent),
     )
 
 
-async def _coverage_uncached(minutes: int) -> dict[str, Any]:
+async def _coverage_uncached(minutes: int, agent: str) -> dict[str, Any]:
     settings = get_settings()
-    loc_filter = _location_filter()
+    scope_filter = _coverage_scope_filter(agent)
     bounds = window(minutes)
 
-    # 1. Ingestion liveness over last 24h/7d (prefer 24h for low-RAM nodes, still covers active rotated files)
     liveness_minutes = max(minutes, 24 * 60)
-    raw_sources = await _search_alerts({
-        "size": 0,
-        "query": {
-            "bool": {
-                "filter": [
-                    {"range": {"timestamp": window(liveness_minutes)}},
-                    loc_filter,
-                ]
-            }
-        },
-        "aggs": {
-            "sources": {
-                "composite": {
-                    "size": 50,
-                    "sources": [
-                        {"agent_id": {"terms": {"field": "agent.id"}}},
-                        {"location": {"terms": {"field": "location"}}},
-                    ],
-                },
-                "aggs": {
-                    "last": {"max": {"field": "timestamp"}},
-                    "recent_15m": {"filter": {"range": {"timestamp": {"gte": "now-15m"}}}},
-                    "sample": {
-                        "top_hits": {
-                            "size": 1,
-                            "sort": [{"timestamp": "desc"}],
-                            "_source": ["agent", "location", "rule.id", "rule.description", "decoder.name"],
-                        }
+    raw_sources = await _search_alerts(
+        {
+            "size": 0,
+            "query": {"bool": {"filter": [{"range": {"timestamp": window(liveness_minutes)}}, scope_filter]}},
+            "aggs": {
+                "sources": {
+                    "composite": {
+                        "size": 50,
+                        "sources": [
+                            {"agent_id": {"terms": {"field": "agent.id"}}},
+                            {"location": {"terms": {"field": "location"}}},
+                        ],
                     },
-                },
-            }
+                    "aggs": {
+                        "last": {"max": {"field": "timestamp"}},
+                        "recent_15m": {"filter": {"range": {"timestamp": {"gte": "now-15m"}}}},
+                        "sample": {
+                            "top_hits": {
+                                "size": 1,
+                                "sort": [{"timestamp": "desc"}],
+                                "_source": ["agent", "location", "rule.id", "rule.description", "decoder.name"],
+                            }
+                        },
+                    },
+                }
+            },
         },
-    }, index=alerts_index_for_minutes(liveness_minutes))
+        index=alerts_index_for_minutes(liveness_minutes),
+    )
 
     sources = []
     for bucket in (((raw_sources.get("aggregations") or {}).get("sources") or {}).get("buckets") or []):
         key = bucket.get("key") or {}
         sample_hits = (((bucket.get("sample") or {}).get("hits") or {}).get("hits") or [])
         sample = (sample_hits[0].get("_source") or {}) if sample_hits else {}
-        agent = sample.get("agent") or {}
+        ag = sample.get("agent") or {}
         last_rule = sample.get("rule") or {}
         recent_15m = int((bucket.get("recent_15m") or {}).get("doc_count") or 0)
+        ag_name = str(ag.get("name") or agent or configured_mail_agents()[0])
         sources.append({
             "id": f"{key.get('agent_id')}:{key.get('location')}",
             "agent_id": str(key.get("agent_id") or ""),
-            "agent_name": str(agent.get("name") or settings.mail_agent_name),
-            "server_label": settings.mail_server_label,
+            "agent_name": ag_name,
+            "server_label": ag_name,
             "location": str(key.get("location") or ""),
             "status": "receiving" if recent_15m > 0 else "stale",
             "events_7d": int(bucket.get("doc_count") or 0),
@@ -1534,26 +1792,28 @@ async def _coverage_uncached(minutes: int) -> dict[str, Any]:
         })
     sources.sort(key=lambda row: str(row.get("last_at") or ""), reverse=True)
 
-    # 2. All rules fired on mail-*.log in the selected window
-    raw_rules = await _search_alerts({
-        "size": 0,
-        "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, loc_filter]}},
-        "aggs": {
-            "all_rules": {
-                "terms": {"field": "rule.id", "size": 50},
-                "aggs": {
-                    "last": {"max": {"field": "timestamp"}},
-                    "sample": {
-                        "top_hits": {
-                            "size": 1,
-                            "sort": [{"timestamp": "desc"}],
-                            "_source": ["rule.description", "rule.level", "rule.groups", "decoder.name"],
-                        }
+    raw_rules = await _search_alerts(
+        {
+            "size": 0,
+            "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, scope_filter]}},
+            "aggs": {
+                "all_rules": {
+                    "terms": {"field": "rule.id", "size": 50},
+                    "aggs": {
+                        "last": {"max": {"field": "timestamp"}},
+                        "sample": {
+                            "top_hits": {
+                                "size": 1,
+                                "sort": [{"timestamp": "desc"}],
+                                "_source": ["rule.description", "rule.level", "rule.groups", "decoder.name"],
+                            }
+                        },
                     },
-                },
-            }
+                }
+            },
         },
-    }, index=alerts_index_for_minutes(minutes))
+        index=alerts_index_for_minutes(minutes),
+    )
 
     by_id: dict[str, dict[str, Any]] = {}
     for bucket in (((raw_rules.get("aggregations") or {}).get("all_rules") or {}).get("buckets") or []):
@@ -1573,7 +1833,7 @@ async def _coverage_uncached(minutes: int) -> dict[str, Any]:
         }
 
     dovecot_rules = []
-    for rid in KNOWN_DOVECOT_RULES:
+    for rid in KNOWN_MAIL_RULES:
         entry = by_id.get(rid)
         role = (
             "auth_failure" if rid in AUTH_FAILURE_RULES
@@ -1593,19 +1853,54 @@ async def _coverage_uncached(minutes: int) -> dict[str, Any]:
         })
 
     other_rules = sorted(
-        [v for rid, v in by_id.items() if rid not in KNOWN_DOVECOT_RULES],
+        [v for rid, v in by_id.items() if rid not in KNOWN_MAIL_RULES],
         key=lambda row: (-row["count"], row["rule_id"]),
     )
 
+    # Lightweight archives probe (for Traffic & Apache Correlation tabs)
+    archives_status = {"mail_archives_count": 0, "apache_archives_count": 0, "error": None}
+    try:
+        arch_agents = [agent] if agent else configured_mail_agents()
+        raw_arch = await _search_archives(
+            {
+                "size": 0,
+                "query": {"bool": {"filter": [{"range": {"timestamp": window(max(minutes, 60))}}]}},
+                "aggs": {
+                    "mail_docs": {"filter": {"terms": {"agent.name": arch_agents}}},
+                    "apache_docs": {
+                        "filter": {
+                            "bool": {
+                                "should": [
+                                    {"wildcard": {"location": "*apache*"}},
+                                    {"wildcard": {"location": "*httpd*"}},
+                                    {"term": {"decoder.name": "web-accesslog"}},
+                                ],
+                                "minimum_should_match": 1,
+                            }
+                        }
+                    },
+                },
+            },
+            index=archives_index_for_minutes(max(minutes, 60)),
+        )
+        aa = raw_arch.get("aggregations") or {}
+        archives_status["mail_archives_count"] = int((aa.get("mail_docs") or {}).get("doc_count") or 0)
+        archives_status["apache_archives_count"] = int((aa.get("apache_docs") or {}).get("doc_count") or 0)
+    except Exception as exc:
+        archives_status["error"] = str(exc)[:160]
+
+    agents_list = configured_mail_agents()
     return {
         "minutes": minutes,
-        "server_label": settings.mail_server_label,
-        "agent_label": settings.mail_agent_name,
+        "selected_agent": agent,
+        "server_label": agent or ", ".join(agents_list),
+        "agent_label": agent or ", ".join(agents_list),
         "location_prefix": settings.mail_log_location_prefix,
         "sources": sources,
         "dovecot_rules": dovecot_rules,
         "other_rules": other_rules,
         "restarts_9703": by_id.get("9703", {}).get("count", 0),
+        "archives_status": archives_status,
         "future_backlog": [
             "Contraste pendiente con wazuh-archives-* (match_phrase: 'auth failed') para detectar líneas sin regla.",
             "Normalización opcional de cuentas con/sin dominio si se decide unificarlas en el futuro.",

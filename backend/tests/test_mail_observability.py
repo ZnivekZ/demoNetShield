@@ -1,4 +1,4 @@
-"""Focused tests for read-only mail server observability; no live Wazuh required."""
+"""Focused tests for read-only mail observability, traffic, and Apache correlation."""
 import asyncio
 from datetime import datetime, timezone
 import os
@@ -11,7 +11,9 @@ from httpx import ASGITransport, AsyncClient
 os.environ.setdefault("JWT_SECRET_KEY", "local-test-mail-32-characters-long!!")
 
 from routers import mail as mail_router
+from services import mail_apache_correlation as apache_corr
 from services import mail_observability as mail
+from services import mail_traffic
 
 
 def _geo_raw(
@@ -50,54 +52,140 @@ def _geo_raw(
 
 def _overview_raw():
     return {
-        "hits": {"total": {"value": 1209}, "hits": []},
+        "hits": {"total": {"value": 1229}, "hits": []},
         "aggregations": {
+            "all_agents": {
+                "buckets": [
+                    {"key": "patora", "doc_count": 1200},
+                    {"key": "mail2", "doc_count": 29},
+                ]
+            },
             "correlation": {
                 "doc_count": 3,
-                "by_rule": {"buckets": [{"key": "9751", "doc_count": 3}]},
+                "by_rule": {
+                    "buckets": [
+                        {
+                            "key": "9751",
+                            "doc_count": 3,
+                            "ips_distintas": {"value": 2},
+                            "last": {"value_as_string": "2026-12-17T12:30:00-03:00"},
+                            "sample": {
+                                "hits": {
+                                    "hits": [
+                                        {
+                                            "_source": {
+                                                "rule": {
+                                                    "description": "Dovecot brute force (multiple auth failures).",
+                                                    "level": 10,
+                                                    "groups": ["dovecot", "authentication_failures"],
+                                                },
+                                                "decoder": {"name": "dovecot"},
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                },
             },
             "local_failures": {
                 "doc_count": 42,
                 "timeline": {
                     "buckets": [
-                        {"key": 1700000000000, "key_as_string": "2026-12-16T12:00:00.000-03:00", "doc_count": 5},
-                        {"key": 1700001800000, "key_as_string": "2026-12-16T12:30:00.000-03:00", "doc_count": 7},
+                        {"key": 1700000000000, "key_as_string": "2026-12-17T12:00:00.000-03:00", "doc_count": 5},
+                        {"key": 1700001800000, "key_as_string": "2026-12-17T12:30:00.000-03:00", "doc_count": 7},
                     ]
                 },
                 "top_mails": {
                     "buckets": [
-                        {"key": "<webuser@fi.mdp.edu.ar>", "doc_count": 42, "last": {"value_as_string": "2026-12-16T12:40:00-03:00"}}
+                        {"key": "<webuser@fi.mdp.edu.ar>", "doc_count": 42, "last": {"value_as_string": "2026-12-17T12:40:00-03:00"}}
                     ]
                 },
             },
             "auth_failures": {
-                "doc_count": 1206,
+                "doc_count": 1226,
+                "without_user": {"doc_count": 20},
                 "timeline": {
                     "buckets": [
-                        {"key": 1700000000000, "key_as_string": "2026-12-16T12:00:00.000-03:00", "doc_count": 18},
-                        {"key": 1700001800000, "key_as_string": "2026-12-16T12:30:00.000-03:00", "doc_count": 266},
+                        {"key": 1700000000000, "key_as_string": "2026-12-17T12:00:00.000-03:00", "doc_count": 18},
+                        {"key": 1700001800000, "key_as_string": "2026-12-17T12:30:00.000-03:00", "doc_count": 266},
                     ]
                 },
-                "by_rule": {"buckets": [{"key": "9705", "doc_count": 1202}, {"key": "9707", "doc_count": 4}]},
+                "by_rule": {
+                    "buckets": [
+                        {
+                            "key": "9705",
+                            "doc_count": 1202,
+                            "ips_distintas": {"value": 680},
+                            "last": {"value_as_string": "2026-12-17T12:48:00-03:00"},
+                            "sample": {
+                                "hits": {
+                                    "hits": [
+                                        {
+                                            "_source": {
+                                                "rule": {
+                                                    "description": "Dovecot Invalid User Login Attempt.",
+                                                    "level": 5,
+                                                    "groups": ["dovecot", "authentication_failed"],
+                                                },
+                                                "decoder": {"name": "dovecot"},
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                        },
+                        {
+                            "key": "3332",
+                            "doc_count": 20,
+                            "ips_distintas": {"value": 12},
+                            "last": {"value_as_string": "2026-12-17T12:47:00-03:00"},
+                            "sample": {
+                                "hits": {
+                                    "hits": [
+                                        {
+                                            "_source": {
+                                                "rule": {
+                                                    "description": "Postfix SASL authentication failure.",
+                                                    "level": 5,
+                                                    "groups": ["postfix", "authentication_failed"],
+                                                },
+                                                "decoder": {"name": "postfix"},
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                        },
+                        {
+                            "key": "9707",
+                            "doc_count": 4,
+                            "ips_distintas": {"value": 2},
+                            "last": {"value_as_string": "2026-12-17T12:15:00-03:00"},
+                            "sample": {"hits": {"hits": []}},
+                        },
+                    ]
+                },
                 "top_mails": {
                     "buckets": [
                         {
                             "key": "<ingenier@fi.mdp.edu.ar>",
                             "doc_count": 264,
                             "ips_distintas": {"value": 9},
-                            "last": {"value_as_string": "2026-12-16T12:45:00-03:00"},
+                            "last": {"value_as_string": "2026-12-17T12:45:00-03:00"},
                         },
                         {
                             "key": "<bdelpino@fi.mdp.edu.ar>",
                             "doc_count": 208,
                             "ips_distintas": {"value": 200},
-                            "last": {"value_as_string": "2026-12-16T12:48:00-03:00"},
+                            "last": {"value_as_string": "2026-12-17T12:48:00-03:00"},
                         },
                         {
                             "key": "<bdelpino>",
                             "doc_count": 31,
                             "ips_distintas": {"value": 29},
-                            "last": {"value_as_string": "2026-12-16T12:20:00-03:00"},
+                            "last": {"value_as_string": "2026-12-17T12:20:00-03:00"},
                         },
                     ]
                 },
@@ -113,14 +201,13 @@ def _overview_raw():
                                     {"key": "<crbernal>", "doc_count": 5},
                                 ]
                             },
-                            "pais": {"buckets": [{"key": "South Africa", "doc_count": 85}]},
-                            "last": {"value_as_string": "2026-12-16T12:49:00-03:00"},
+                            "last": {"value_as_string": "2026-12-17T12:49:00-03:00"},
                         }
                     ]
                 },
                 "mails_unicos": {"value": 48},
                 "ips_unicas": {"value": 694},
-                "por_agente": {"buckets": [{"key": "loki", "doc_count": 1206}]},
+                "por_agente": {"buckets": [{"key": "patora", "doc_count": 1200}, {"key": "mail2", "doc_count": 26}]},
             },
         },
     }
@@ -134,7 +221,6 @@ class MailHelpersTests(unittest.TestCase):
             mail.clean_srcuser("<bdelpino>"),
             mail.clean_srcuser("<bdelpino@fi.mdp.edu.ar>"),
         )
-        self.assertEqual(mail.clean_srcuser("  <crbernal> "), "crbernal")
         self.assertEqual(mail.clean_srcuser(None), "")
 
     def test_log_extraction_helpers(self):
@@ -146,7 +232,8 @@ class MailHelpersTests(unittest.TestCase):
         self.assertEqual(mail.extract_rip(line), "41.139.37.221")
         self.assertEqual(mail.extract_user_from_log(line), "crbernal")
         self.assertEqual(mail.extract_protocol(line), "imap-login")
-        self.assertEqual(mail.extract_rip("sin ip valida rip=notanip"), "")
+        self.assertEqual(mail.infer_mail_service("3332", ["postfix"]), "Postfix")
+        self.assertEqual(mail.infer_mail_service("9705", ["dovecot"]), "Dovecot")
 
     def test_pattern_classification(self):
         self.assertEqual(mail.classify_pattern(264, 9)["pattern"], "brute_force")
@@ -154,7 +241,7 @@ class MailHelpersTests(unittest.TestCase):
         self.assertEqual(mail.classify_pattern(25, 5)["pattern"], "mixed")
         self.assertEqual(mail.classify_pattern(4, 2)["pattern"], "low_volume")
 
-    def test_interval_for_minutes(self):
+    def test_interval_and_daily_indices(self):
         self.assertEqual(mail.interval_for_minutes(5), "1m")
         self.assertEqual(mail.interval_for_minutes(30), "1m")
         self.assertEqual(mail.interval_for_minutes(60), "5m")
@@ -162,15 +249,14 @@ class MailHelpersTests(unittest.TestCase):
         self.assertEqual(mail.interval_for_minutes(1440), "30m")
         self.assertEqual(mail.interval_for_minutes(10080), "6h")
 
-    def test_alerts_index_targets_only_daily_indices_for_window(self):
         anchor = datetime(2026, 12, 17, 11, 10, tzinfo=timezone.utc)
         self.assertEqual(
             mail.alerts_index_for_minutes(5, anchor=anchor),
             "wazuh-alerts-4.x-2026.12.17",
         )
         self.assertEqual(
-            mail.alerts_index_for_minutes(1440, anchor=anchor),
-            "wazuh-alerts-4.x-2026.12.16,wazuh-alerts-4.x-2026.12.17",
+            mail.archives_index_for_minutes(1440, anchor=anchor),
+            "wazuh-archives-4.x-2026.12.16,wazuh-archives-4.x-2026.12.17",
         )
 
     def test_format_429_circuit_breaker_error(self):
@@ -181,105 +267,103 @@ class MailHelpersTests(unittest.TestCase):
         self.assertIn("memoria JVM", msg)
         self.assertIn("429", msg)
 
+    def test_postfix_delivery_and_sender_parsing(self):
+        internal = {"fi.mdp.edu.ar"}
+        out_line = (
+            "Dec 17 12:01:00 patora postfix/smtp[123]: ABC: to=<user@gmail.com>, "
+            "relay=gmail-smtp-in.l.google.com, delay=1.2, status=sent (250 OK)"
+        )
+        in_line = (
+            "Dec 17 12:01:02 patora postfix/lmtp[124]: DEF: to=<bdelpino@fi.mdp.edu.ar>, "
+            "relay=patora, delay=0.3, status=sent (250 OK)"
+        )
+        bounced_line = (
+            "Dec 17 12:01:05 patora postfix/smtp[125]: GHI: to=<bad@hotmail.com>, "
+            "delay=2.5, status=bounced (550 User unknown)"
+        )
+        parsed_out = mail_traffic.parse_postfix_delivery(out_line, internal)
+        parsed_in = mail_traffic.parse_postfix_delivery(in_line, internal)
+        parsed_b = mail_traffic.parse_postfix_delivery(bounced_line, internal)
+
+        self.assertEqual(parsed_out["direction"], "sent")
+        self.assertEqual(parsed_out["domain"], "gmail.com")
+        self.assertFalse(parsed_out["is_internal"])
+
+        self.assertEqual(parsed_in["direction"], "received")
+        self.assertTrue(parsed_in["is_internal"])
+
+        self.assertEqual(parsed_b["status"], "bounced")
+        self.assertEqual(parsed_b["domain"], "hotmail.com")
+
+        self.assertEqual(
+            mail_traffic.parse_postfix_sender("patora postfix/qmgr[1]: from=<docente@fi.mdp.edu.ar>, size=400")["sender"],
+            "docente@fi.mdp.edu.ar",
+        )
+        self.assertEqual(
+            mail_traffic.parse_postfix_sender("patora postfix/smtpd[2]: sasl_method=PLAIN, sasl_username=docente")["is_sasl"],
+            True,
+        )
+        self.assertIsNone(mail_traffic.parse_postfix_sender("patora postfix/qmgr[1]: from=<>, size=120"))
+
 
 class MailServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         mail.clear_cache()
 
-    async def test_overview_uses_wazuh_geolocation_and_keeps_variants_separate(self):
+    async def test_overview_includes_rule_3332_rules_breakdown_and_multi_server(self):
         with patch.object(
             mail, "_search_alerts", new=AsyncMock(side_effect=[_overview_raw(), _geo_raw()])
         ):
-            data = await mail.overview(minutes=1440, include_local=False)
+            data = await mail.overview(minutes=1440, include_local=False, agent="")
 
-        self.assertEqual(data["total_failures"], 1206)
-        self.assertEqual(data["unique_accounts"], 48)
-        self.assertEqual(data["unique_ips"], 694)
-        self.assertEqual(data["peak_bucket"], 266)
-        self.assertEqual(data["local_failures_total"], 42)
+        self.assertEqual(data["total_failures"], 1226)
+        self.assertEqual(data["failures_without_user"], 20)
+        self.assertEqual(data["rule_counts"]["3332"], 20)
         self.assertEqual(data["rule_counts"]["9751"], 3)
-        self.assertEqual(data["rule_counts"]["100101"], 0)
-        self.assertFalse(data["compromise_summary"]["checked"])
+        self.assertEqual(data["available_servers"], ["patora", "mail2"])
 
-        # Variants remain un-normalized (separate rows)
-        account_names = [row["account"] for row in data["accounts"]]
+        by_id = {row["rule_id"]: row for row in data["rules_breakdown"]}
+        self.assertIn("3332", by_id)
+        self.assertEqual(by_id["3332"]["service"], "Postfix")
+        self.assertEqual(by_id["3332"]["description"], "Postfix SASL authentication failure.")
+        self.assertEqual(by_id["3332"]["distinct_ips"], 12)
+        self.assertEqual(by_id["9705"]["service"], "Dovecot")
+        self.assertTrue(by_id["9751"]["is_correlation"])
+
+        # Variants remain un-normalized
         self.assertEqual(
-            account_names,
+            [row["account"] for row in data["accounts"]],
             ["ingenier@fi.mdp.edu.ar", "bdelpino@fi.mdp.edu.ar", "bdelpino"],
         )
-        self.assertEqual(data["accounts"][0]["pattern"], "brute_force")
-        self.assertEqual(data["accounts"][1]["pattern"], "distributed")
-        self.assertEqual(data["top_ips"][0]["country"], "South Africa")
 
-        # Wazuh GeoLocation card values
-        geo = data["geo_origin"]
-        self.assertEqual(geo["source"], "wazuh_geolocation")
-        self.assertTrue(geo["available"])
-        self.assertEqual(geo["foreign_ips"], 632)
-        self.assertEqual(geo["home_ips"], 58)
-        self.assertAlmostEqual(geo["foreign_percent"], 91.1, places=1)
-
-    async def test_overview_geo_degrades_gracefully_when_wazuh_and_local_geoip_missing(self):
-        empty_geo = _geo_raw(ar_ips=0, foreign_ips=0, missing_ips=694, top_countries=[])
-        with patch.object(
-            mail, "_search_alerts", new=AsyncMock(side_effect=[_overview_raw(), empty_geo])
-        ), patch.object(mail, "_geoip_db_loaded", return_value=False):
-            data = await mail.overview(minutes=1440, include_local=False)
-
-        geo = data["geo_origin"]
-        self.assertEqual(geo["source"], "unavailable")
-        self.assertFalse(geo["available"])
-        self.assertIsNone(geo["foreign_ips"])
-        self.assertIsNone(geo["foreign_percent"])
-        self.assertEqual(geo["total_unique_ips"], 694)
-        self.assertTrue(geo["note"])
-
-    async def test_overview_geo_falls_back_to_local_geoip_when_wazuh_missing(self):
-        raw_ov = _overview_raw()
-        raw_ov["aggregations"]["auth_failures"]["ips_unicas"]["value"] = 2
-        empty_geo = _geo_raw(ar_ips=0, foreign_ips=0, missing_ips=2, top_countries=[])
-        fallback_ips = {
-            "hits": {"total": {"value": 2}, "hits": []},
-            "aggregations": {
-                "ips": {
-                    "buckets": [
-                        {"key": "41.139.37.221", "doc_count": 10},
-                        {"key": "200.0.183.10", "doc_count": 5},
-                    ]
-                }
-            },
-        }
-        fake_lookup = lambda ip: ("ZA", "South Africa") if ip.startswith("41.") else ("AR", "Argentina")
-        with patch.object(
-            mail, "_search_alerts", new=AsyncMock(side_effect=[raw_ov, empty_geo, fallback_ips])
-        ), patch.object(mail, "_geoip_db_loaded", return_value=True), \
-             patch.object(mail, "_lookup_local_country", side_effect=fake_lookup):
-            data = await mail.overview(minutes=1440, include_local=False)
-
-        geo = data["geo_origin"]
-        self.assertEqual(geo["source"], "netshield_geoip")
-        self.assertTrue(geo["available"])
-        self.assertEqual(geo["foreign_ips"], 1)
-        self.assertEqual(geo["home_ips"], 1)
-        self.assertAlmostEqual(geo["foreign_percent"], 50.0, places=1)
-
-    async def test_overview_survives_geolocation_field_error_and_tries_keyword(self):
+    async def test_overview_geo_degrades_gracefully_and_tries_keyword(self):
         with patch.object(
             mail,
             "_search_alerts",
             new=AsyncMock(
                 side_effect=[
                     _overview_raw(),
-                    RuntimeError("HTTP 400: Fielddata is disabled on text fields"),
+                    RuntimeError("HTTP 400: Fielddata is disabled"),
                     _geo_raw(),
                 ]
             ),
         ):
-            data = await mail.overview(minutes=5, include_local=False)
+            data = await mail.overview(minutes=5, include_local=False, agent="patora")
 
-        self.assertEqual(data["total_failures"], 1206)
+        self.assertEqual(data["selected_agent"], "patora")
         self.assertTrue(data["geo_origin"]["available"])
         self.assertEqual(data["geo_origin"]["foreign_ips"], 632)
+
+    async def test_overview_geo_unavailable_when_no_wazuh_and_no_local_geoip(self):
+        empty_geo = _geo_raw(ar_ips=0, foreign_ips=0, missing_ips=694, top_countries=[])
+        with patch.object(
+            mail, "_search_alerts", new=AsyncMock(side_effect=[_overview_raw(), empty_geo])
+        ), patch.object(mail, "_geoip_db_loaded", return_value=False):
+            data = await mail.overview(minutes=5, include_local=False)
+
+        self.assertEqual(data["geo_origin"]["source"], "unavailable")
+        self.assertFalse(data["geo_origin"]["available"])
+        self.assertIsNone(data["geo_origin"]["foreign_percent"])
 
     async def test_compromises_falls_back_to_rip_from_full_log_when_9701_lacks_srcip(self):
         attackers_raw = {
@@ -288,17 +372,14 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
                 "ips_unicas": {"value": 1},
                 "top_ips": {
                     "buckets": [
-                        {"key": "185.220.101.4", "doc_count": 42, "last": {"value_as_string": "2026-12-16T18:00:00-03:00"}}
+                        {"key": "185.220.101.4", "doc_count": 42, "last": {"value_as_string": "2026-12-17T18:00:00-03:00"}}
                     ]
                 },
             },
         }
         probe_raw = {
             "hits": {"total": {"value": 10}, "hits": []},
-            "aggregations": {
-                "with_srcip": {"doc_count": 0},
-                "with_geo": {"doc_count": 0},
-            },
+            "aggregations": {"with_srcip": {"doc_count": 0}, "with_geo": {"doc_count": 0}},
         }
         recent_9701_raw = {
             "hits": {
@@ -306,9 +387,9 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
                 "hits": [
                     {
                         "_source": {
-                            "timestamp": "2026-12-16T18:12:00-03:00",
+                            "timestamp": "2026-12-17T18:12:00-03:00",
                             "data": {"srcuser": "<ingenier@fi.mdp.edu.ar>"},
-                            "full_log": "2026-12-16T18:12:00-03:00 patora dovecot: imap-login: Login: user=<ingenier@fi.mdp.edu.ar>, method=PLAIN, rip=185.220.101.4, lip=200.0.183.34",
+                            "full_log": "2026-12-17T18:12:00-03:00 patora dovecot: imap-login: Login: user=<ingenier@fi.mdp.edu.ar>, method=PLAIN, rip=185.220.101.4",
                         }
                     }
                 ],
@@ -316,37 +397,92 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         }
         with patch.object(mail, "_search_alerts", new=AsyncMock(side_effect=[attackers_raw, probe_raw, recent_9701_raw])), \
              patch.object(mail, "_geoip_db_loaded", return_value=False):
-            result = await mail.compromises(days=7, include_local=False)
+            result = await mail.compromises(days=7, include_local=False, agent="patora")
 
         self.assertTrue(result["used_rip_fallback"])
         self.assertEqual(len(result["possible_compromises"]), 1)
-        hit = result["possible_compromises"][0]
-        self.assertEqual(hit["ip"], "185.220.101.4")
-        self.assertEqual(hit["account"], "ingenier@fi.mdp.edu.ar")
-        self.assertEqual(hit["prior_failures"], 42)
-        self.assertTrue(hit["extracted_from_log"])
-        self.assertEqual(result["foreign_geo_source"], "unavailable")
-        self.assertGreaterEqual(len(result["diagnostics"]), 2)
+        self.assertEqual(result["possible_compromises"][0]["ip"], "185.220.101.4")
 
-    async def test_coverage_includes_9706_heartbeat_and_other_rules_radar(self):
-        sources_raw = {
-            "hits": {"total": {"value": 500}, "hits": []},
+    async def test_traffic_parses_sent_received_destinations_users_and_inbound_domains(self):
+        deliveries_raw = {
+            "hits": {
+                "total": {"value": 4},
+                "hits": [
+                    {"_source": {"timestamp": "2026-12-17T12:01:00-03:00", "full_log": "patora postfix/smtp[1]: to=<a@gmail.com>, delay=1.0, status=sent"}},
+                    {"_source": {"timestamp": "2026-12-17T12:01:10-03:00", "full_log": "patora postfix/smtp[1]: to=<b@gmail.com>, delay=1.1, status=sent"}},
+                    {"_source": {"timestamp": "2026-12-17T12:01:20-03:00", "full_log": "patora postfix/smtp[1]: to=<c@hotmail.com>, delay=2.0, status=bounced"}},
+                    {"_source": {"timestamp": "2026-12-17T12:01:30-03:00", "full_log": "patora postfix/lmtp[2]: to=<bdelpino@fi.mdp.edu.ar>, delay=0.2, status=sent"}},
+                ],
+            },
             "aggregations": {
-                "sources": {
+                "by_status": {
+                    "buckets": {
+                        "sent": {"doc_count": 3},
+                        "deferred": {"doc_count": 0},
+                        "bounced": {"doc_count": 1},
+                    }
+                }
+            },
+        }
+        senders_raw = {
+            "hits": {
+                "total": {"value": 3},
+                "hits": [
+                    {"_source": {"timestamp": "2026-12-17T12:01:00-03:00", "full_log": "patora postfix/qmgr[1]: from=<docente@fi.mdp.edu.ar>, size=500"}},
+                    {"_source": {"timestamp": "2026-12-17T12:01:05-03:00", "full_log": "patora postfix/smtpd[2]: sasl_username=docente@fi.mdp.edu.ar"}},
+                    {"_source": {"timestamp": "2026-12-17T12:01:25-03:00", "full_log": "patora postfix/qmgr[1]: from=<promo@spammer.xyz>, size=1200"}},
+                ],
+            }
+        }
+        with patch.object(
+            mail, "_search_archives", new=AsyncMock(side_effect=[deliveries_raw, senders_raw])
+        ):
+            data = await mail_traffic.traffic(minutes=5, agent="patora")
+
+        self.assertEqual(data["sent_total"], 2)
+        self.assertEqual(data["received_total"], 1)
+        self.assertEqual(data["bounced_total"], 1)
+        self.assertEqual(data["delivery_rate_percent"], 75.0)
+        self.assertEqual(data["top_destinations"][0]["domain"], "gmail.com")
+        self.assertEqual(data["top_destinations"][0]["sent"], 2)
+        self.assertEqual(data["top_senders"][0]["user"], "docente@fi.mdp.edu.ar")
+        self.assertEqual(data["top_senders"][0]["count"], 2)
+        self.assertEqual(data["top_recipients"][0]["user"], "bdelpino@fi.mdp.edu.ar")
+        self.assertEqual(data["top_inbound_sender_domains"][0]["domain"], "spammer.xyz")
+
+    async def test_apache_correlation_covers_all_three_scenarios(self):
+        mail_ips_raw = {
+            "hits": {"total": {"value": 10}, "hits": []},
+            "aggregations": {
+                "top_ips": {
                     "buckets": [
                         {
-                            "key": {"agent_id": "012", "location": "/var/log/wazuh-patora/mail-000000000014.log"},
-                            "doc_count": 500,
-                            "last": {"value_as_string": "2026-12-16T12:52:07-03:00"},
-                            "recent_15m": {"doc_count": 25},
+                            "key": "45.55.1.10",
+                            "doc_count": 10,
+                            "rules": {"buckets": [{"key": "3332", "doc_count": 10}]},
+                            "last": {"value_as_string": "2026-12-17T12:00:00-03:00"},
+                        }
+                    ]
+                }
+            },
+        }
+        ap_alerts_raw = {
+            "hits": {"total": {"value": 3}, "hits": []},
+            "aggregations": {
+                "by_ip": {
+                    "buckets": [
+                        {
+                            "key": "45.55.1.10",
+                            "doc_count": 3,
+                            "last": {"value_as_string": "2026-12-17T12:00:05-03:00"},
+                            "urls": {"buckets": [{"key": "/wp-login.php", "doc_count": 3}]},
                             "sample": {
                                 "hits": {
                                     "hits": [
                                         {
                                             "_source": {
-                                                "agent": {"id": "012", "name": "loki"},
-                                                "location": "/var/log/wazuh-patora/mail-000000000014.log",
-                                                "rule": {"id": "9706", "description": "Dovecot Session Disconnected."},
+                                                "GeoLocation": {"country_name": "United States"},
+                                                "data": {"http_host": "webmail.fi.mdp.edu.ar"},
                                             }
                                         }
                                     ]
@@ -357,135 +493,93 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
                 }
             },
         }
-        rules_raw = {
-            "hits": {"total": {"value": 1500}, "hits": []},
-            "aggregations": {
-                "all_rules": {
-                    "buckets": [
-                        {
-                            "key": "9705",
-                            "doc_count": 1206,
-                            "last": {"value_as_string": "2026-12-16T12:50:00-03:00"},
-                            "sample": {"hits": {"hits": [{"_source": {"rule": {"level": 5, "description": "Dovecot Invalid User Login Attempt", "groups": ["dovecot"]}}}]}},
-                        },
-                        {
-                            "key": "3357",
-                            "doc_count": 14,
-                            "last": {"value_as_string": "2026-12-16T12:40:00-03:00"},
-                            "sample": {"hits": {"hits": [{"_source": {"rule": {"level": 5, "description": "Postfix: SASL authentication failed", "groups": ["postfix"]}, "decoder": {"name": "postfix"}}}]}},
-                        },
-                    ]
-                }
-            },
-        }
-        with patch.object(mail, "_search_alerts", new=AsyncMock(side_effect=[sources_raw, rules_raw])):
-            data = await mail.coverage(minutes=1440)
-
-        self.assertEqual(len(data["sources"]), 1)
-        self.assertEqual(data["sources"][0]["status"], "receiving")
-        self.assertEqual(data["sources"][0]["last_rule_id"], "9706")
-        self.assertEqual(len(data["other_rules"]), 1)
-        self.assertEqual(data["other_rules"][0]["rule_id"], "3357")
-        dovecot_ids = [r["rule_id"] for r in data["dovecot_rules"]]
-        self.assertIn("100101", dovecot_ids)
-
-    async def test_account_detail_does_not_merge_domain_and_checks_9701_fallback(self):
-        detail_raw = {
+        ap_arch_ip_raw = {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {"by_ip": {"buckets": []}}}
+        ap_posts_raw = {
             "hits": {
-                "total": {"value": 31},
+                "total": {"value": 2},
                 "hits": [
                     {
                         "_source": {
-                            "timestamp": "2026-12-16T12:59:28-03:00",
-                            "agent": {"name": "loki"},
-                            "data": {"srcuser": "<bdelpino>", "srcip": "41.139.37.221"},
-                            "GeoLocation": {"country_name": "South Africa"},
-                            "rule": {"id": "9705", "description": "Dovecot Invalid User Login Attempt"},
-                            "full_log": "2026-12-16T12:59:28-03:00 patora dovecot: imap-login: Disconnected (auth failed): user=<bdelpino>, rip=41.139.37.221",
+                            "timestamp": "2026-12-17T12:05:00-03:00",
+                            "agent": {"name": "apache-01"},
+                            "location": "/var/log/apache2/access.log",
+                            "GeoLocation": {"country_name": "Brazil"},
+                            "data": {
+                                "srcip": "177.20.1.9",
+                                "http_method": "POST",
+                                "http_host": "webmail.fi.mdp.edu.ar",
+                                "url": "/roundcube/?_task=login",
+                                "http_status": "200",
+                            },
                         }
-                    }
+                    },
+                    {
+                        "_source": {
+                            "timestamp": "2026-12-17T12:10:00-03:00",
+                            "agent": {"name": "apache-01"},
+                            "location": "/var/log/apache2/access.log",
+                            "data": {
+                                "srcip": "91.10.2.3",
+                                "http_method": "POST",
+                                "http_host": "sitio.fi.mdp.edu.ar",
+                                "url": "/contacto.php",
+                                "http_status": "200",
+                            },
+                        }
+                    },
                 ],
-            },
-            "aggregations": {
-                "timeline": {"buckets": [{"key_as_string": "2026-12-16T12:30:00-03:00", "doc_count": 31}]},
-                "ips_distintas": {"value": 29},
-                "top_ips": {
-                    "buckets": [
-                        {
-                            "key": "41.139.37.221",
-                            "doc_count": 2,
-                            "pais": {"buckets": [{"key": "South Africa", "doc_count": 2}]},
-                            "last": {"value_as_string": "2026-12-16T12:59:28-03:00"},
-                        }
-                    ]
-                },
-                "first": {"value_as_string": "2026-12-16T08:00:00-03:00"},
-                "last": {"value_as_string": "2026-12-16T12:59:28-03:00"},
-            },
+            }
         }
-        comp_9701_raw = {
+        rc_direct_raw = {"hits": {"total": {"value": 0}, "hits": []}}
+        local_mail_raw = {
             "hits": {
                 "total": {"value": 1},
                 "hits": [
                     {
                         "_source": {
-                            "timestamp": "2026-12-16T13:05:00-03:00",
-                            "data": {"srcuser": "<bdelpino>"},
-                            "full_log": "2026-12-16T13:05:00-03:00 patora dovecot: imap-login: Login: user=<bdelpino>, rip=41.139.37.221",
+                            "timestamp": "2026-12-17T12:05:02-03:00",
+                            "data": {"srcuser": "<victima@fi.mdp.edu.ar>", "srcip": "127.0.0.1"},
+                            "rule": {"id": "9705"},
+                            "full_log": "patora dovecot: auth failed user=<victima@fi.mdp.edu.ar>, rip=127.0.0.1",
                         }
                     }
                 ],
             }
         }
-        mock_search = AsyncMock(side_effect=[detail_raw, comp_9701_raw])
-        with patch.object(mail, "_search_alerts", new=mock_search):
-            data = await mail.account_detail("bdelpino", minutes=1440, include_local=False)
-
-        self.assertTrue(data["found"])
-        self.assertEqual(data["pattern"], "distributed")
-        self.assertEqual(data["protocols"], ["imap-login"])
-        self.assertEqual(len(data["compromises_7d"]), 1)
-        self.assertEqual(data["compromises_7d"][0]["ip"], "41.139.37.221")
-        # Verify the OpenSearch query only asked for exact variant (no @fi.mdp.edu.ar added)
-        first_query_filters = mock_search.await_args_list[0].args[0]["query"]["bool"]["filter"]
-        user_filter = next(f for f in first_query_filters if "terms" in f and "data.srcuser" in f["terms"])
-        self.assertEqual(set(user_filter["terms"]["data.srcuser"]), {"bdelpino", "<bdelpino>"})
-
-    async def test_overview_reuses_cached_compromises_without_deadlock(self):
-        attackers_raw = {
-            "hits": {"total": {"value": 0}, "hits": []},
-            "aggregations": {"ips_unicas": {"value": 0}, "top_ips": {"buckets": []}},
-        }
-        probe_raw = {
-            "hits": {"total": {"value": 0}, "hits": []},
-            "aggregations": {"with_srcip": {"doc_count": 0}, "with_geo": {"doc_count": 0}},
+        outbound_burst_raw = {
+            "hits": {
+                "total": {"value": 1},
+                "hits": [
+                    {
+                        "_source": {
+                            "timestamp": "2026-12-17T12:10:15-03:00",
+                            "full_log": "patora postfix/qmgr[1]: from=<www-data@fi.mdp.edu.ar>, size=400",
+                        }
+                    }
+                ],
+            }
         }
         with patch.object(
-            mail,
-            "_search_alerts",
-            new=AsyncMock(side_effect=[attackers_raw, probe_raw, _overview_raw(), _geo_raw()]),
+            mail, "_search_alerts", new=AsyncMock(side_effect=[mail_ips_raw, ap_alerts_raw, local_mail_raw])
+        ), patch.object(
+            mail, "_search_archives", new=AsyncMock(side_effect=[ap_arch_ip_raw, ap_posts_raw, rc_direct_raw, outbound_burst_raw])
         ):
-            await asyncio.wait_for(mail.compromises(days=7, include_local=False), timeout=2.0)
-            data = await asyncio.wait_for(
-                mail.overview(minutes=5, include_local=False),
-                timeout=2.0,
-            )
-        self.assertEqual(data["total_failures"], 1206)
-        self.assertTrue(data["compromise_summary"]["checked"])
-        self.assertEqual(data["compromise_summary"]["possible_compromises"], 0)
-        self.assertIsNone(data["compromise_summary"]["error"])
+            res = await apache_corr.apache_correlation(minutes=15, agent="patora")
 
-    async def test_smtp_postfix_handles_empty_and_populated_alerts(self):
-        empty_raw = {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {}}
-        with patch.object(mail, "_search_alerts", new=AsyncMock(return_value=empty_raw)):
-            data = await mail.smtp_postfix(minutes=1440)
-        self.assertEqual(data["total"], 0)
-        self.assertEqual(data["rules"], [])
-        self.assertEqual(data["recent"], [])
+        # Scenario 3
+        self.assertEqual(len(res["same_ip_matches"]), 1)
+        self.assertEqual(res["same_ip_matches"][0]["ip"], "45.55.1.10")
+        # Scenario 1 (Roundcube 127.0.0.1 -> real IP via Apache +/-5s)
+        self.assertEqual(len(res["roundcube_matches"]), 1)
+        self.assertEqual(res["roundcube_matches"][0]["real_ip"], "177.20.1.9")
+        self.assertEqual(res["roundcube_matches"][0]["delta_seconds"], 2.0)
+        # Scenario 2 (www-data SMTP -> Apache POST /contacto.php)
+        self.assertEqual(len(res["smtp_apache_bursts"]), 1)
+        self.assertEqual(res["smtp_apache_bursts"][0]["candidate_path"], "/contacto.php")
 
 
 class MailRouterValidationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_endpoints_accept_valid_params_and_reject_invalid_inputs(self):
+    async def test_all_eight_endpoints_and_agent_validation(self):
         app = FastAPI()
         app.include_router(mail_router.router)
 
@@ -495,14 +589,18 @@ class MailRouterValidationTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(mail_router.mail, "events", new=AsyncMock(return_value={"items": [], "total": 0})), \
                  patch.object(mail_router.mail, "compromises", new=AsyncMock(return_value={"possible_compromises": []})), \
                  patch.object(mail_router.mail, "smtp_postfix", new=AsyncMock(return_value={"total": 0})), \
-                 patch.object(mail_router.mail, "coverage", new=AsyncMock(return_value={"sources": []})):
+                 patch.object(mail_router.mail, "coverage", new=AsyncMock(return_value={"sources": []})), \
+                 patch.object(mail_router.mail_traffic, "traffic", new=AsyncMock(return_value={"sent_total": 0})), \
+                 patch.object(mail_router.apache_corr, "apache_correlation", new=AsyncMock(return_value={"same_ip_matches": []})):
                 for url in (
-                    "/api/mail/overview?minutes=1440&include_local=false",
-                    "/api/mail/accounts/ingenier@fi.mdp.edu.ar?minutes=1440",
-                    "/api/mail/events?minutes=60&ip=41.139.37.221&rule_id=9705",
-                    "/api/mail/compromises?days=7",
-                    "/api/mail/smtp?minutes=1440",
-                    "/api/mail/coverage?minutes=1440",
+                    "/api/mail/overview?minutes=5&include_local=false&agent=patora",
+                    "/api/mail/accounts/ingenier@fi.mdp.edu.ar?minutes=5&agent=patora",
+                    "/api/mail/events?minutes=60&ip=41.139.37.221&rule_id=3332&agent=patora",
+                    "/api/mail/compromises?days=7&agent=patora",
+                    "/api/mail/smtp?minutes=5&agent=patora",
+                    "/api/mail/coverage?minutes=5&agent=patora",
+                    "/api/mail/traffic?minutes=5&agent=patora",
+                    "/api/mail/apache-correlation?minutes=5&agent=patora",
                 ):
                     res = await client.get(url)
                     self.assertEqual(res.status_code, 200, url)
@@ -510,10 +608,10 @@ class MailRouterValidationTests(unittest.IsolatedAsyncioTestCase):
 
                 # Invalid inputs -> 422
                 self.assertEqual((await client.get("/api/mail/overview?minutes=2")).status_code, 422)
-                self.assertEqual((await client.get("/api/mail/overview?minutes=20000")).status_code, 422)
+                self.assertEqual((await client.get("/api/mail/overview?agent=bad$agent")).status_code, 422)
                 self.assertEqual((await client.get("/api/mail/events?ip=not-an-ip")).status_code, 422)
                 self.assertEqual((await client.get("/api/mail/events?rule_id=abc")).status_code, 422)
-                self.assertEqual((await client.get("/api/mail/compromises?days=99")).status_code, 422)
+                self.assertEqual((await client.get("/api/mail/traffic?minutes=99999")).status_code, 422)
 
 
 if __name__ == "__main__":

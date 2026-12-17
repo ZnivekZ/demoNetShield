@@ -13,13 +13,15 @@ const DAY_OPTIONS = [
 
 export default function MailCompromisesTab({
   includeLocal,
+  agent,
   enabled,
 }: {
   includeLocal: boolean;
+  agent: string;
   enabled: boolean;
 }) {
   const [days, setDays] = useState(7);
-  const query = useMailCompromises(days, includeLocal, enabled);
+  const query = useMailCompromises(days, includeLocal, agent, enabled);
   const data = query.data;
 
   return (

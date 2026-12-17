@@ -13,11 +13,13 @@ import {
 } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useMailEvents, useMailOverview } from '../../hooks/useMail';
-import type { MailAttackPattern, MailGeoOrigin } from '../../types';
+import type { MailAttackPattern, MailGeoOrigin, MailRuleBreakdownRow } from '../../types';
 import AccountDetailPanel from './AccountDetailPanel';
+import MailApacheCorrelationTab from './MailApacheCorrelationTab';
 import MailCompromisesTab from './MailCompromisesTab';
 import MailCoverageTab from './MailCoverageTab';
 import MailSmtpTab from './MailSmtpTab';
+import MailTrafficTab from './MailTrafficTab';
 import {
   formatApiError,
   formatIntervalLabel,
@@ -28,8 +30,8 @@ import {
   patternBadgeClass,
 } from './mailFormat';
 
-type MainTab = 'auth' | 'compromises' | 'smtp' | 'coverage';
-type AuthSubView = 'accounts' | 'ips' | 'events';
+type MainTab = 'auth' | 'traffic' | 'apache' | 'compromises' | 'smtp' | 'coverage';
+type AuthSubView = 'accounts' | 'ips' | 'rules' | 'events';
 type PatternFilter = 'all' | 'distributed' | 'brute_force';
 
 const PRESETS = [
@@ -156,6 +158,52 @@ function ForeignIpsCard({ geo }: { geo: MailGeoOrigin }) {
   );
 }
 
+function RuleCell({ row }: { row: MailRuleBreakdownRow }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="group relative inline-block max-w-64 text-left">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        onBlur={() => setOpen(false)}
+        aria-expanded={open}
+        className="block w-full text-left focus:outline-none"
+      >
+        <span className="font-mono font-semibold text-cyan-300">{row.rule_id}</span>
+        {row.is_correlation && (
+          <span className="ml-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+            correlación
+          </span>
+        )}
+        <span className="block max-w-60 truncate text-[11px] text-surface-400">
+          {row.label}
+        </span>
+      </button>
+      <div
+        className={
+          'pointer-events-none absolute left-0 top-full z-40 mt-1 w-72 rounded-xl border border-surface-700 bg-surface-900 p-3 text-xs shadow-xl ' +
+          (open ? 'block' : 'hidden group-hover:block group-focus-within:block')
+        }
+      >
+        <p className="font-semibold text-surface-100">Regla {row.rule_id}</p>
+        <p className="mt-1 text-surface-300">{row.description}</p>
+        <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-surface-400">
+          <span className="rounded bg-surface-800 px-1.5 py-0.5">Servicio: {row.service}</span>
+          <span className="rounded bg-surface-800 px-1.5 py-0.5">Nivel: {row.level}</span>
+          {row.decoder && (
+            <span className="rounded bg-surface-800 px-1.5 py-0.5 font-mono">decoder: {row.decoder}</span>
+          )}
+        </div>
+        {row.groups.length > 0 && (
+          <p className="mt-1.5 font-mono text-[10px] text-surface-500">
+            grupos: {row.groups.join(', ')}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function MailPage() {
   const [minutes, setMinutes] = useState(5);
   const [periodChoice, setPeriodChoice] = useState('5');
@@ -163,6 +211,7 @@ export default function MailPage() {
   const [customUnit, setCustomUnit] = useState(1);
   const [periodError, setPeriodError] = useState('');
   const [includeLocal, setIncludeLocal] = useState(false);
+  const [selectedAgent, setSelectedAgent] = useState('');
 
   const [tab, setTab] = useState<MainTab>('auth');
   const [authSubView, setAuthSubView] = useState<AuthSubView>('accounts');
@@ -180,7 +229,7 @@ export default function MailPage() {
   const [eventPage, setEventPage] = useState(1);
 
   const queryClient = useQueryClient();
-  const overview = useMailOverview(minutes, includeLocal);
+  const overview = useMailOverview(minutes, includeLocal, selectedAgent);
   const eventsQuery = useMailEvents(
     {
       minutes,
@@ -190,6 +239,7 @@ export default function MailPage() {
       rule_id: eventRuleFilter || undefined,
       page: eventPage,
       page_size: 25,
+      agent: selectedAgent || undefined,
     },
     tab === 'auth' && authSubView === 'events',
   );
@@ -240,6 +290,23 @@ export default function MailPage() {
   const activeExpandedIp = filteredIps.find(row => row.ip === expandedIp);
   const chart = (data?.timeline || []).map(row => ({ ...row, label: formatWhen(row.at) }));
   const compromiseCount = data?.compromise_summary.possible_compromises || 0;
+  const availableServers = data?.available_servers?.length ? data.available_servers : ['patora'];
+
+  const dynamicRuleOptions = (() => {
+    const map = new Map<string, string>([
+      ['9705', '9705 · Fallo de autenticación (Dovecot)'],
+      ['3332', '3332 · Fallo de autenticación SMTP (Postfix SASL)'],
+      ['9707', '9707 · Login abortado (Dovecot)'],
+      ['9751', '9751 · Fuerza bruta por IP'],
+      ['100101', '100101 · Ataque distribuido'],
+    ]);
+    for (const row of data?.rules_breakdown || []) {
+      if (!map.has(row.rule_id)) {
+        map.set(row.rule_id, `${row.rule_id} · ${row.label}`);
+      }
+    }
+    return [...map.entries()];
+  })();
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-5 p-4 text-surface-100 sm:p-6">
@@ -251,13 +318,38 @@ export default function MailPage() {
             <h1 className="text-2xl font-bold">Servidor de mail</h1>
           </div>
           <p className="mt-1 text-sm text-surface-400">
-            Fallos de autenticación Dovecot y alertas de correo en{' '}
-            <span className="font-medium text-surface-200">{data?.server_label || 'patora'}</span> (vía agente{' '}
-            <span className="font-mono text-surface-300">{data?.agent_label || 'loki'}</span>) · Solo lectura
+            Autenticación, tráfico y correlación de correo en{' '}
+            <span className="font-medium text-surface-200">{data?.server_label || 'patora'}</span> · Solo lectura
           </p>
         </div>
 
         <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1 text-xs text-surface-400">
+            Servidor
+            <select
+              aria-label="Servidor de mail"
+              className="input text-sm"
+              value={selectedAgent}
+              onChange={event => {
+                setSelectedAgent(event.target.value);
+                setSelectedAccount(null);
+                setExpandedIp(null);
+                setEventPage(1);
+              }}
+            >
+              <option value="">
+                {availableServers.length > 1
+                  ? `Todos (${availableServers.length})`
+                  : `${availableServers[0]} (todos)`}
+              </option>
+              {availableServers.map(srv => (
+                <option key={srv} value={srv}>
+                  {srv}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <label className="flex flex-col gap-1 text-xs text-surface-400">
             Período
             <select
@@ -303,6 +395,8 @@ export default function MailPage() {
             onClick={() => {
               void overview.refetch();
               if (tab === 'auth' && authSubView === 'events') void eventsQuery.refetch();
+              if (tab === 'traffic') void queryClient.invalidateQueries({ queryKey: ['mail', 'traffic'] });
+              if (tab === 'apache') void queryClient.invalidateQueries({ queryKey: ['mail', 'apache-correlation'] });
               if (tab === 'compromises') void queryClient.invalidateQueries({ queryKey: ['mail', 'compromises'] });
               if (tab === 'smtp') void queryClient.invalidateQueries({ queryKey: ['mail', 'smtp'] });
               if (tab === 'coverage') void queryClient.invalidateQueries({ queryKey: ['mail', 'coverage'] });
@@ -447,13 +541,11 @@ export default function MailPage() {
             <StatCard
               label="Fallos de autenticación"
               value={formatNumber(data.total_failures)}
-              note={`9705: ${formatNumber(data.rule_counts['9705'] || 0)} · 9707: ${formatNumber(
-                data.rule_counts['9707'] || 0,
-              )} · 9751: ${formatNumber(data.rule_counts['9751'] || 0)}${
-                (data.rule_counts['100101'] || 0) > 0
-                  ? ` · 100101: ${formatNumber(data.rule_counts['100101'])}`
-                  : ''
-              }`}
+              note={`9705: ${formatNumber(data.rule_counts['9705'] || 0)} · 3332: ${formatNumber(
+                data.rule_counts['3332'] || 0,
+              )} · 9707: ${formatNumber(data.rule_counts['9707'] || 0)} · 9751: ${formatNumber(
+                data.rule_counts['9751'] || 0,
+              )}${(data.rule_counts['100101'] || 0) > 0 ? ` · 100101: ${formatNumber(data.rule_counts['100101'])}` : ''}`}
             />
             <StatCard
               label="Cuentas atacadas"
@@ -464,7 +556,7 @@ export default function MailPage() {
             <StatCard
               label={`Pico de fallos (${data.interval})`}
               value={formatNumber(data.peak_bucket)}
-              note={`Promedio ${data.avg_attempts_per_ip} intentos/IP · ver cobertura de ${data.agent_label}`}
+              note={`Promedio ${data.avg_attempts_per_ip} intentos/IP · ver cobertura`}
               onClick={() => setTab('coverage')}
             />
           </div>
@@ -527,7 +619,7 @@ export default function MailPage() {
             )}
           </section>
 
-          {/* 4 Main Tabs */}
+          {/* 6 Main Tabs */}
           <div
             role="tablist"
             aria-label="Secciones del servidor de mail"
@@ -536,6 +628,8 @@ export default function MailPage() {
             {(
               [
                 ['auth', 'Fallos de auth'],
+                ['traffic', 'Tráfico de correo'],
+                ['apache', 'Correlación Apache'],
                 [
                   'compromises',
                   compromiseCount > 0 ? `Compromisos (9701) · ${compromiseCount}` : 'Compromisos (9701)',
@@ -569,11 +663,12 @@ export default function MailPage() {
             <section className="space-y-4">
               <div className="glass-card space-y-4 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div role="group" aria-label="Vista de fallos de auth" className="flex rounded-lg border border-surface-700 p-1">
+                  <div role="group" aria-label="Vista de fallos de auth" className="flex flex-wrap rounded-lg border border-surface-700 p-1">
                     {(
                       [
                         ['accounts', 'Cuentas atacadas'],
                         ['ips', 'IPs atacantes'],
+                        ['rules', 'Por regla'],
                         ['events', 'Últimos fallos'],
                       ] as const
                     ).map(([key, label]) => (
@@ -659,6 +754,12 @@ export default function MailPage() {
                       Valores de <code className="font-mono">data.srcuser</code> sin normalizar (solo se quitan{' '}
                       <code className="font-mono">&lt;&gt;</code>). Tocá cualquier cuenta para ver sus IPs, evolución y
                       chequeo 9701.
+                      {data.failures_without_user > 0 && (
+                        <span className="ml-1 text-amber-300">
+                          ({formatNumber(data.failures_without_user)} fallos —ej. Postfix 3332— no incluyeron usuario en
+                          el log; están contados en el total, IPs y Por regla.)
+                        </span>
+                      )}
                     </p>
                     <div className="overflow-x-auto">
                       <table className="data-table w-full text-sm">
@@ -852,7 +953,78 @@ export default function MailPage() {
                   </div>
                 )}
 
-                {/* Sub-view 1C: Últimos fallos */}
+                {/* Sub-view 1C: Por regla */}
+                {authSubView === 'rules' && (
+                  <div className="space-y-3">
+                    <p className="text-xs text-surface-500">
+                      Desglose por ID de regla de autenticación de correo (Dovecot + Postfix, incluida{' '}
+                      <code className="font-mono">3332</code>). Pasá el mouse o tocá una regla para ver su descripción
+                      completa de Wazuh.
+                    </p>
+                    <div className="overflow-x-auto pb-28">
+                      <table className="data-table w-full text-sm">
+                        <thead>
+                          <tr>
+                            <th>Regla</th>
+                            <th>Servicio</th>
+                            <th>Nivel</th>
+                            <th>Fallos</th>
+                            <th>% total</th>
+                            <th>IPs distintas</th>
+                            <th>Último evento</th>
+                            <th />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(data.rules_breakdown || []).map(row => (
+                            <tr key={row.rule_id} className="hover:bg-surface-800/50">
+                              <td>
+                                <RuleCell row={row} />
+                              </td>
+                              <td>
+                                <span
+                                  className={
+                                    'rounded border px-2 py-0.5 text-xs ' +
+                                    (row.service === 'Postfix'
+                                      ? 'border-blue-500/30 bg-blue-500/10 text-blue-300'
+                                      : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300')
+                                  }
+                                >
+                                  {row.service}
+                                </span>
+                              </td>
+                              <td>{row.level || '—'}</td>
+                              <td className="font-semibold">{formatNumber(row.count)}</td>
+                              <td>{row.is_correlation ? '—' : formatPercent(row.percent, 1)}</td>
+                              <td>{formatNumber(row.distinct_ips)}</td>
+                              <td className="whitespace-nowrap text-xs">{formatWhen(row.last_at)}</td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="flex items-center gap-1 text-xs text-brand-300 hover:underline"
+                                  onClick={() => {
+                                    setEventRuleFilter(row.rule_id);
+                                    setEventPage(1);
+                                    setAuthSubView('events');
+                                  }}
+                                >
+                                  Ver eventos <ArrowRight size={13} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {!(data.rules_breakdown || []).length && (
+                        <p className="py-4 text-sm text-surface-500">
+                          No se dispararon reglas de fallo de autenticación en este período.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sub-view 1D: Últimos fallos */}
                 {authSubView === 'events' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-end gap-2">
@@ -890,11 +1062,12 @@ export default function MailPage() {
                             setEventPage(1);
                           }}
                         >
-                          <option value="">Todas (9705, 9707, 9751, 100101)</option>
-                          <option value="9705">9705 · Fallo de autenticación</option>
-                          <option value="9707">9707 · Login abortado</option>
-                          <option value="9751">9751 · Fuerza bruta por IP</option>
-                          <option value="100101">100101 · Ataque distribuido</option>
+                          <option value="">Todas las reglas de fallo de correo</option>
+                          {dynamicRuleOptions.map(([id, label]) => (
+                            <option key={id} value={id}>
+                              {label}
+                            </option>
+                          ))}
                         </select>
                       </label>
                     </div>
@@ -973,27 +1146,46 @@ export default function MailPage() {
                   account={selectedAccount}
                   minutes={minutes}
                   includeLocal={includeLocal}
+                  agent={selectedAgent}
                   onClose={() => setSelectedAccount(null)}
                 />
               )}
             </section>
           )}
 
-          {/* TAB 2: Compromisos (9701) */}
-          {tab === 'compromises' && (
-            <MailCompromisesTab includeLocal={includeLocal} enabled={tab === 'compromises'} />
+          {/* TAB 2: Tráfico de correo */}
+          {tab === 'traffic' && (
+            <MailTrafficTab minutes={minutes} agent={selectedAgent} enabled={tab === 'traffic'} />
           )}
 
-          {/* TAB 3: SMTP / Postfix */}
-          {tab === 'smtp' && <MailSmtpTab minutes={minutes} enabled={tab === 'smtp'} />}
+          {/* TAB 3: Correlación Apache */}
+          {tab === 'apache' && (
+            <MailApacheCorrelationTab minutes={minutes} agent={selectedAgent} enabled={tab === 'apache'} />
+          )}
 
-          {/* TAB 4: Cobertura y salud */}
-          {tab === 'coverage' && <MailCoverageTab minutes={minutes} enabled={tab === 'coverage'} />}
+          {/* TAB 4: Compromisos (9701) */}
+          {tab === 'compromises' && (
+            <MailCompromisesTab
+              includeLocal={includeLocal}
+              agent={selectedAgent}
+              enabled={tab === 'compromises'}
+            />
+          )}
+
+          {/* TAB 5: SMTP / Postfix */}
+          {tab === 'smtp' && (
+            <MailSmtpTab minutes={minutes} agent={selectedAgent} enabled={tab === 'smtp'} />
+          )}
+
+          {/* TAB 6: Cobertura y salud */}
+          {tab === 'coverage' && (
+            <MailCoverageTab minutes={minutes} agent={selectedAgent} enabled={tab === 'coverage'} />
+          )}
 
           <p className="flex items-start gap-1 text-xs text-surface-500">
             <ShieldAlert size={13} className="mt-0.5 shrink-0" />
-            Vista de solo lectura sobre alertas Wazuh (wazuh-alerts-4.x-*). Las etiquetas de patrón son orientativas y
-            no ejecutan bloqueos automáticos.
+            Vista de solo lectura sobre Wazuh Indexer. Las etiquetas de patrón y correlaciones temporales son
+            orientativas y no ejecutan bloqueos automáticos.
           </p>
         </>
       )}

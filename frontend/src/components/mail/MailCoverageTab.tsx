@@ -13,12 +13,14 @@ const ROLE_NOTES: Record<string, { label: string; cls: string }> = {
 
 export default function MailCoverageTab({
   minutes,
+  agent,
   enabled,
 }: {
   minutes: number;
+  agent: string;
   enabled: boolean;
 }) {
-  const query = useMailCoverage(minutes, enabled);
+  const query = useMailCoverage(minutes, agent, enabled);
   const data = query.data;
 
   return (
@@ -40,18 +42,36 @@ export default function MailCoverageTab({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-semibold">
                 <Server size={16} className="text-cyan-400" />
-                Cobertura de logs · {data.server_label} (vía agente {data.agent_label})
+                Cobertura de logs · {data.server_label}
               </h2>
               <span className="text-xs text-surface-500">
-                Prefijo configurado: <code className="font-mono">{data.location_prefix}*</code> · Reinicios Dovecot
-                (9703): <b className="text-surface-200">{formatNumber(data.restarts_9703)}</b>
+                {data.location_prefix ? (
+                  <>
+                    Prefijo: <code className="font-mono">{data.location_prefix}*</code> ·{' '}
+                  </>
+                ) : (
+                  'Rutas autodetectadas por agente · '
+                )}
+                Reinicios Dovecot (9703): <b className="text-surface-200">{formatNumber(data.restarts_9703)}</b>
               </span>
             </div>
             <p className="text-xs text-surface-500">
-              El estado “Recibiendo logs” incluye cualquier regla del archivo (incluso 9706 de sesiones normales) para
-              confirmar que <code className="font-mono">{data.agent_label}</code> sigue leyendo{' '}
-              <code className="font-mono">{data.server_label}</code> aunque no haya habido fallos de login en los últimos 15 min.
+              El estado “Recibiendo logs” incluye cualquier regla del servidor (incluso 9706 de sesiones normales) para
+              confirmar que el agente sigue activo aunque no haya habido fallos de login en los últimos 15 min.
             </p>
+            {data.archives_status && (
+              <div className="rounded-lg border border-surface-800 bg-surface-900/50 px-3 py-2 text-xs text-surface-300">
+                <span className="font-medium text-surface-200">Cobertura en wazuh-archives (última hora): </span>
+                {data.archives_status.error ? (
+                  <span className="text-amber-300">{data.archives_status.error}</span>
+                ) : (
+                  <>
+                    Mail: <b>{formatNumber(data.archives_status.mail_archives_count)}</b> docs · Apache:{' '}
+                    <b>{formatNumber(data.archives_status.apache_archives_count)}</b> docs
+                  </>
+                )}
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="data-table w-full text-sm">
                 <thead>
@@ -105,7 +125,7 @@ export default function MailCoverageTab({
 
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="glass-card space-y-3 p-4">
-              <h3 className="font-semibold">Reglas Dovecot monitoreadas</h3>
+              <h3 className="font-semibold">Reglas de correo monitoreadas (Dovecot + Postfix)</h3>
               <p className="text-xs text-surface-500">
                 La regla custom <code className="font-mono">100101</code> ya queda preparada: aparecerá con conteo apenas
                 se habilite en <code className="font-mono">local_rules.xml</code> del Manager.
@@ -143,11 +163,11 @@ export default function MailCoverageTab({
             <section className="glass-card space-y-3 p-4">
               <div className="flex items-center gap-2">
                 <Radar size={16} className="text-cyan-400" />
-                <h3 className="font-semibold">Otras reglas disparadas en mail-*.log</h3>
+                <h3 className="font-semibold">Otras reglas disparadas en el servidor</h3>
               </div>
               <p className="text-xs text-surface-500">
-                Radar exploratorio de cualquier otra regla de Wazuh (Postfix, TLS, SASL, etc.) sobre{' '}
-                <code className="font-mono">{data.location_prefix}*</code> fuera del set Dovecot principal.
+                Radar exploratorio de cualquier otra regla de Wazuh (Postfix, TLS, sistema, etc.) detectada en el agente
+                fuera del set principal monitoreado.
               </p>
               <div className="overflow-x-auto">
                 <table className="data-table w-full text-sm">

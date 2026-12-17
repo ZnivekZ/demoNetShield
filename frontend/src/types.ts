@@ -2684,13 +2684,31 @@ export interface MailCompromiseSummary {
   diagnostics: string[];
 }
 
+export interface MailRuleBreakdownRow {
+  rule_id: string;
+  label: string;
+  description: string;
+  service: string;
+  level: number;
+  groups: string[];
+  decoder: string;
+  is_correlation: boolean;
+  count: number;
+  percent: number;
+  distinct_ips: number;
+  last_at: string | null;
+}
+
 export interface MailOverview {
   minutes: number;
   interval: string;
   include_local: boolean;
+  selected_agent: string;
+  available_servers: string[];
   server_label: string;
   agent_label: string;
   total_failures: number;
+  failures_without_user: number;
   unique_accounts: number;
   distributed_accounts: number;
   unique_ips: number;
@@ -2699,6 +2717,7 @@ export interface MailOverview {
   local_failures_total: number;
   local_accounts: MailLocalAccount[];
   rule_counts: Record<string, number>;
+  rules_breakdown: MailRuleBreakdownRow[];
   geo_origin: MailGeoOrigin;
   compromise_summary: MailCompromiseSummary;
   timeline: MailTimelinePoint[];
@@ -2853,6 +2872,7 @@ export interface MailCoverageRule {
 
 export interface MailCoverageResult {
   minutes: number;
+  selected_agent?: string;
   server_label: string;
   agent_label: string;
   location_prefix: string;
@@ -2860,6 +2880,120 @@ export interface MailCoverageResult {
   dovecot_rules: MailCoverageRule[];
   other_rules: MailCoverageRule[];
   restarts_9703: number;
+  archives_status?: {
+    mail_archives_count: number;
+    apache_archives_count: number;
+    error: string | null;
+  };
   future_backlog: string[];
+}
+
+export interface MailTrafficDestination {
+  domain: string;
+  sent: number;
+  deferred: number;
+  bounced: number;
+  total: number;
+  percent: number;
+  is_internal: boolean;
+  last_at: string | null;
+}
+
+export interface MailTrafficSender {
+  user: string;
+  count: number;
+  sasl_count: number;
+  is_spike: boolean;
+  last_at: string | null;
+}
+
+export interface MailTrafficRecipient {
+  user: string;
+  count: number;
+  last_at: string | null;
+}
+
+export interface MailTrafficInboundDomain {
+  domain: string;
+  count: number;
+  percent: number;
+  unique_senders: number;
+  last_at: string | null;
+}
+
+export interface MailTrafficResult {
+  minutes: number;
+  interval: string;
+  selected_agent: string;
+  target_agents: string[];
+  internal_domains: string[];
+  sent_total: number;
+  received_total: number;
+  deferred_total: number;
+  bounced_total: number;
+  delivery_rate_percent: number;
+  unique_destination_domains: number;
+  spike_threshold: number;
+  sample_size: number;
+  total_delivery_docs: number;
+  truncated: boolean;
+  timeline: { at: string; sent: number; received: number; failed: number }[];
+  top_destinations: MailTrafficDestination[];
+  top_senders: MailTrafficSender[];
+  top_recipients: MailTrafficRecipient[];
+  top_inbound_sender_domains: MailTrafficInboundDomain[];
+  diagnostics: string[];
+}
+
+export interface MailApacheSameIpMatch {
+  ip: string;
+  country: string | null;
+  mail_failures: number;
+  mail_rules: string[];
+  apache_requests: number;
+  apache_alerts: number;
+  apache_4xx: number;
+  apache_5xx: number;
+  apache_domains: string[];
+  apache_paths: string[];
+  last_at: string | null;
+}
+
+export interface MailRoundcubeMatch {
+  match_type: 'roundcube_direct' | 'apache_temporal';
+  mail_at: string | null;
+  apache_at: string | null;
+  delta_seconds: number;
+  account: string;
+  mail_rule_id: string;
+  real_ip: string;
+  country: string | null;
+  apache_host: string;
+  apache_path: string;
+  apache_status: string;
+}
+
+export interface MailSmtpApacheBurst {
+  minute_at: string;
+  smtp_outbound_count: number;
+  web_origin_count: number;
+  smtp_sample_domains: string[];
+  apache_post_count: number;
+  candidate_domain: string;
+  candidate_path: string;
+  top_client_ip: string | null;
+}
+
+export interface MailApacheCorrelationResult {
+  minutes: number;
+  selected_agent: string;
+  roundcube_markers: string[];
+  temporal_window_seconds: number;
+  apache_posts_scanned: number;
+  local_mail_events_scanned: number;
+  same_ip_matches: MailApacheSameIpMatch[];
+  roundcube_matches: MailRoundcubeMatch[];
+  smtp_apache_bursts: MailSmtpApacheBurst[];
+  diagnostics: string[];
 }
 

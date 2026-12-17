@@ -11,6 +11,8 @@ import type {
   MailCompromisesResult,
   MailSmtpResult,
   MailCoverageResult,
+  MailTrafficResult,
+  MailApacheCorrelationResult,
   ActivityParticipant,
   ActivityAccess,
   ActivityDirection,
@@ -651,13 +653,13 @@ export const proxiesApi = {
 };
 
 export const mailApi = {
-  overview: (minutes: number, includeLocal: boolean) =>
+  overview: (minutes: number, includeLocal: boolean, agent = '') =>
     api.get<APIResponse<MailOverview>>('/mail/overview', {
-      params: { minutes, include_local: includeLocal },
+      params: { minutes, include_local: includeLocal, ...(agent ? { agent } : {}) },
     }).then(r => r.data),
-  accountDetail: (account: string, minutes: number, includeLocal: boolean) =>
+  accountDetail: (account: string, minutes: number, includeLocal: boolean, agent = '') =>
     api.get<APIResponse<MailAccountDetail>>(`/mail/accounts/${encodeURIComponent(account)}`, {
-      params: { minutes, include_local: includeLocal },
+      params: { minutes, include_local: includeLocal, ...(agent ? { agent } : {}) },
     }).then(r => r.data),
   events: (params: {
     minutes: number;
@@ -667,16 +669,29 @@ export const mailApi = {
     rule_id?: string;
     page?: number;
     page_size?: number;
+    agent?: string;
   }) =>
     api.get<APIResponse<MailEventsResult>>('/mail/events', { params }).then(r => r.data),
-  compromises: (days: number, includeLocal: boolean) =>
+  compromises: (days: number, includeLocal: boolean, agent = '') =>
     api.get<APIResponse<MailCompromisesResult>>('/mail/compromises', {
-      params: { days, include_local: includeLocal },
+      params: { days, include_local: includeLocal, ...(agent ? { agent } : {}) },
     }).then(r => r.data),
-  smtp: (minutes: number) =>
-    api.get<APIResponse<MailSmtpResult>>('/mail/smtp', { params: { minutes } }).then(r => r.data),
-  coverage: (minutes: number) =>
-    api.get<APIResponse<MailCoverageResult>>('/mail/coverage', { params: { minutes } }).then(r => r.data),
+  smtp: (minutes: number, agent = '') =>
+    api.get<APIResponse<MailSmtpResult>>('/mail/smtp', {
+      params: { minutes, ...(agent ? { agent } : {}) },
+    }).then(r => r.data),
+  coverage: (minutes: number, agent = '') =>
+    api.get<APIResponse<MailCoverageResult>>('/mail/coverage', {
+      params: { minutes, ...(agent ? { agent } : {}) },
+    }).then(r => r.data),
+  traffic: (minutes: number, agent = '') =>
+    api.get<APIResponse<MailTrafficResult>>('/mail/traffic', {
+      params: { minutes, ...(agent ? { agent } : {}) },
+    }).then(r => r.data),
+  apacheCorrelation: (minutes: number, agent = '') =>
+    api.get<APIResponse<MailApacheCorrelationResult>>('/mail/apache-correlation', {
+      params: { minutes, ...(agent ? { agent } : {}) },
+    }).then(r => r.data),
 };
 
 /* ── Helpers ────────────────────────────────────────────────────── */

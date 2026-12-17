@@ -8,14 +8,16 @@ export default function AccountDetailPanel({
   account,
   minutes,
   includeLocal,
+  agent,
   onClose,
 }: {
   account: string;
   minutes: number;
   includeLocal: boolean;
+  agent: string;
   onClose: () => void;
 }) {
-  const detail = useMailAccountDetail(account, minutes, includeLocal);
+  const detail = useMailAccountDetail(account, minutes, includeLocal, agent);
   const data = detail.data;
   const topIp = data?.top_ips?.[0];
   const compromises = data?.compromises_7d || [];

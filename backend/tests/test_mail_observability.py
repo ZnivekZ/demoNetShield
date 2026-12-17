@@ -1,4 +1,5 @@
 """Focused tests for read-only mail server observability; no live Wazuh required."""
+import asyncio
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -134,7 +135,9 @@ class MailHelpersTests(unittest.TestCase):
         self.assertEqual(mail.classify_pattern(4, 2)["pattern"], "low_volume")
 
     def test_interval_for_minutes(self):
-        self.assertEqual(mail.interval_for_minutes(30), "5m")
+        self.assertEqual(mail.interval_for_minutes(5), "1m")
+        self.assertEqual(mail.interval_for_minutes(30), "1m")
+        self.assertEqual(mail.interval_for_minutes(60), "5m")
         self.assertEqual(mail.interval_for_minutes(180), "15m")
         self.assertEqual(mail.interval_for_minutes(1440), "30m")
         self.assertEqual(mail.interval_for_minutes(10080), "6h")
@@ -390,6 +393,28 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         first_query_filters = mock_search.await_args_list[0].args[0]["query"]["bool"]["filter"]
         user_filter = next(f for f in first_query_filters if "terms" in f and "data.srcuser" in f["terms"])
         self.assertEqual(set(user_filter["terms"]["data.srcuser"]), {"bdelpino", "<bdelpino>"})
+
+    async def test_overview_does_not_deadlock_when_calling_real_compromises(self):
+        attackers_raw = {
+            "hits": {"total": {"value": 0}, "hits": []},
+            "aggregations": {"ips_unicas": {"value": 0}, "top_ips": {"buckets": []}},
+        }
+        probe_raw = {
+            "hits": {"total": {"value": 0}, "hits": []},
+            "aggregations": {"with_srcip": {"doc_count": 0}, "with_geo": {"doc_count": 0}},
+        }
+        with patch.object(
+            mail,
+            "_search_alerts",
+            new=AsyncMock(side_effect=[_overview_raw(), attackers_raw, probe_raw]),
+        ):
+            data = await asyncio.wait_for(
+                mail.overview(minutes=1440, include_local=False),
+                timeout=2.0,
+            )
+        self.assertEqual(data["total_failures"], 1206)
+        self.assertEqual(data["compromise_summary"]["possible_compromises"], 0)
+        self.assertIsNone(data["compromise_summary"]["error"])
 
     async def test_smtp_postfix_handles_empty_and_populated_alerts(self):
         empty_raw = {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {}}

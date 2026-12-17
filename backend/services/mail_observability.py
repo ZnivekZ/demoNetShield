@@ -45,12 +45,21 @@ _USER_RE = re.compile(r"\buser=<([^>]*)>")
 _PROTO_RE = re.compile(r"\bdovecot:\s*([a-z0-9_-]+)(?:[:(])", re.IGNORECASE)
 
 _cache: dict[tuple[Any, ...], tuple[datetime, dict[str, Any]]] = {}
-_cache_lock = asyncio.Lock()
+_cache_locks: dict[tuple[Any, ...], asyncio.Lock] = {}
 
 
 def clear_cache() -> None:
-    """Clear in-memory caches (useful for tests)."""
+    """Clear in-memory caches and per-key locks (useful for tests)."""
     _cache.clear()
+    _cache_locks.clear()
+
+
+def _lock_for(key: tuple[Any, ...]) -> asyncio.Lock:
+    lock = _cache_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _cache_locks[key] = lock
+    return lock
 
 
 def clean_srcuser(value: str | None) -> str:
@@ -102,7 +111,9 @@ def rule_label(rule_id: str, fallback: str = "") -> str:
 
 def interval_for_minutes(minutes: int) -> str:
     """Pick date_histogram fixed_interval matching the selected window."""
-    if minutes <= 60:
+    if minutes <= 30:
+        return "1m"
+    if minutes <= 120:
         return "5m"
     if minutes <= 360:
         return "15m"
@@ -216,7 +227,7 @@ async def _cached(key: tuple[Any, ...], producer) -> dict[str, Any]:
     hit = _cache.get(key)
     if hit and (now - hit[0]).total_seconds() < CACHE_TTL_SECONDS:
         return hit[1]
-    async with _cache_lock:
+    async with _lock_for(key):
         now = datetime.now(timezone.utc)
         hit = _cache.get(key)
         if hit and (now - hit[0]).total_seconds() < CACHE_TTL_SECONDS:
@@ -232,7 +243,8 @@ async def _search_alerts(body: dict[str, Any]) -> dict[str, Any]:
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
             return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {}}
-        raise
+        detail = (exc.response.text or "")[:300]
+        raise RuntimeError(f"Wazuh Indexer HTTP {exc.response.status_code}: {detail}") from exc
 
 
 def _merge_timelines(
@@ -386,7 +398,7 @@ async def _compute_geo_origin(
     }
 
 
-async def overview(minutes: int = 1440, include_local: bool = False) -> dict[str, Any]:
+async def overview(minutes: int = 5, include_local: bool = False) -> dict[str, Any]:
     """Main dashboard payload for Servidor de mail."""
     return await _cached(
         ("overview", minutes, include_local),
@@ -600,7 +612,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         "diagnostics": [],
     }
     try:
-        comp = await compromises(days=7, include_local=False)
+        comp = await asyncio.wait_for(compromises(days=7, include_local=False), timeout=12.0)
         items = comp.get("possible_compromises") or []
         compromise_summary = {
             "days": 7,
@@ -610,6 +622,8 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
             "error": None,
             "diagnostics": comp.get("diagnostics") or [],
         }
+    except asyncio.TimeoutError:
+        compromise_summary["error"] = "La verificación rápida de compromisos (9701) superó el tiempo límite; abrila desde su pestaña."
     except Exception as exc:
         compromise_summary["error"] = f"No se pudo verificar posibles compromisos (9701): {str(exc)[:140]}"
 
@@ -651,7 +665,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
 
 async def account_detail(
     account: str,
-    minutes: int = 1440,
+    minutes: int = 5,
     include_local: bool = False,
 ) -> dict[str, Any]:
     """Detailed breakdown for a single account (without normalizing domains)."""
@@ -819,7 +833,7 @@ async def account_detail(
 
 
 async def events(
-    minutes: int = 1440,
+    minutes: int = 5,
     include_local: bool = False,
     account: str = "",
     ip: str = "",
@@ -1163,7 +1177,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
     }
 
 
-async def smtp_postfix(minutes: int = 1440) -> dict[str, Any]:
+async def smtp_postfix(minutes: int = 5) -> dict[str, Any]:
     """Postfix / SMTP alerts observed in /var/log/wazuh-patora/mail-*.log."""
     return await _cached(
         ("smtp", minutes),
@@ -1307,7 +1321,7 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
     }
 
 
-async def coverage(minutes: int = 1440) -> dict[str, Any]:
+async def coverage(minutes: int = 5) -> dict[str, Any]:
     """Log ingestion health (loki/patora, including 9706 heartbeat) and rule radar."""
     return await _cached(
         ("coverage", minutes),

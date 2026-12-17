@@ -31,8 +31,12 @@ type AuthSubView = 'accounts' | 'ips' | 'events';
 type PatternFilter = 'all' | 'distributed' | 'brute_force';
 
 const PRESETS = [
+  { value: 5, label: '5 min' },
+  { value: 10, label: '10 min' },
+  { value: 15, label: '15 min' },
   { value: 30, label: '30 min' },
   { value: 60, label: '1 hora' },
+  { value: 120, label: '2 horas' },
   { value: 360, label: '6 horas' },
   { value: 1440, label: '24 horas' },
   { value: 10080, label: '7 días' },
@@ -151,10 +155,10 @@ function ForeignIpsCard({ geo }: { geo: MailGeoOrigin }) {
 }
 
 export default function MailPage() {
-  const [minutes, setMinutes] = useState(1440);
-  const [periodChoice, setPeriodChoice] = useState('1440');
-  const [customValue, setCustomValue] = useState(24);
-  const [customUnit, setCustomUnit] = useState(60);
+  const [minutes, setMinutes] = useState(5);
+  const [periodChoice, setPeriodChoice] = useState('5');
+  const [customValue, setCustomValue] = useState(5);
+  const [customUnit, setCustomUnit] = useState(1);
   const [periodError, setPeriodError] = useState('');
   const [includeLocal, setIncludeLocal] = useState(false);
 

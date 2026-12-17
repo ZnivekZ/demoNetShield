@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/mail", tags=["Mail"])
 MAX_MINUTES = 7 * 24 * 60
 
 
-async def valid_period(minutes: int = Query(1440, ge=5, le=MAX_MINUTES)) -> int:
+async def valid_period(minutes: int = Query(5, ge=5, le=MAX_MINUTES)) -> int:
     return minutes
 
 

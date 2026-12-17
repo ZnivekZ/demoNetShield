@@ -20,6 +20,7 @@ export const formatWhen = (value: string | null | undefined) =>
     : '—';
 
 export const formatIntervalLabel = (interval: string) => {
+  if (interval === '1m') return 'por minuto';
   if (interval === '5m') return 'cada 5 min';
   if (interval === '15m') return 'cada 15 min';
   if (interval === '30m') return 'cada 30 min';

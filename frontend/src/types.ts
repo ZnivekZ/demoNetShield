@@ -2615,3 +2615,250 @@ export interface CisaKevStatus {
   feed_url:     string;
 }
 
+/* ── Mail Server Observability (Wazuh Indexer read-only) ───────── */
+
+export type MailAttackPattern = 'distributed' | 'brute_force' | 'mixed' | 'low_volume';
+
+export interface MailTimelinePoint {
+  at: string;
+  failures: number;
+  local_failures?: number;
+}
+
+export interface MailGeoCountry {
+  country: string;
+  ips: number;
+  attempts: number;
+  is_home: boolean;
+}
+
+export interface MailGeoOrigin {
+  source: 'wazuh_geolocation' | 'netshield_geoip' | 'unavailable';
+  available: boolean;
+  home_country: string;
+  total_unique_ips: number;
+  foreign_ips: number | null;
+  home_ips: number | null;
+  unknown_ips: number;
+  foreign_percent: number | null;
+  partial: boolean;
+  note: string | null;
+  top_countries: MailGeoCountry[];
+}
+
+export interface MailAccountRow {
+  account: string;
+  raw_account: string;
+  attempts: number;
+  percent: number;
+  distinct_ips: number;
+  ratio: number;
+  pattern: MailAttackPattern;
+  pattern_label: string;
+  last_at: string | null;
+}
+
+export interface MailIpRow {
+  ip: string;
+  country: string | null;
+  is_foreign: boolean;
+  attempts: number;
+  distinct_accounts: number;
+  accounts: { account: string; attempts: number }[];
+  last_at: string | null;
+}
+
+export interface MailLocalAccount {
+  account: string;
+  attempts: number;
+  last_at: string | null;
+}
+
+export interface MailCompromiseSummary {
+  days: number;
+  possible_compromises: number;
+  affected_ips: number;
+  affected_accounts: string[];
+  error: string | null;
+  diagnostics: string[];
+}
+
+export interface MailOverview {
+  minutes: number;
+  interval: string;
+  include_local: boolean;
+  server_label: string;
+  agent_label: string;
+  total_failures: number;
+  unique_accounts: number;
+  distributed_accounts: number;
+  unique_ips: number;
+  avg_attempts_per_ip: number;
+  peak_bucket: number;
+  local_failures_total: number;
+  local_accounts: MailLocalAccount[];
+  rule_counts: Record<string, number>;
+  geo_origin: MailGeoOrigin;
+  compromise_summary: MailCompromiseSummary;
+  timeline: MailTimelinePoint[];
+  accounts: MailAccountRow[];
+  top_ips: MailIpRow[];
+  agents: { name: string; events: number }[];
+  diagnostics: string[];
+}
+
+export interface MailAccountDetail {
+  found: boolean;
+  account: string;
+  minutes: number;
+  interval: string;
+  attempts?: number;
+  distinct_ips?: number;
+  ratio?: number;
+  pattern?: MailAttackPattern;
+  pattern_label?: string;
+  protocols?: string[];
+  first_at?: string | null;
+  last_at?: string | null;
+  timeline?: { at: string; failures: number }[];
+  top_ips?: { ip: string; country: string | null; attempts: number; last_at: string | null }[];
+  compromises_7d?: { at: string | null; ip: string; country: string | null; full_log: string }[];
+  compromise_note?: string | null;
+  recent?: {
+    at: string | null;
+    ip: string | null;
+    country: string | null;
+    rule_id: string;
+    rule_label: string;
+    agent_name: string | null;
+    full_log: string;
+  }[];
+}
+
+export interface MailEventRow {
+  at: string | null;
+  account: string;
+  ip: string | null;
+  country: string | null;
+  rule_id: string;
+  rule_level: number;
+  rule_label: string;
+  rule_description: string;
+  agent_name: string | null;
+  location: string | null;
+  full_log: string;
+}
+
+export interface MailEventsResult {
+  minutes: number;
+  page: number;
+  page_size: number;
+  total: number;
+  items: MailEventRow[];
+}
+
+export interface MailCompromiseHit {
+  at: string | null;
+  ip: string;
+  country: string | null;
+  account: string;
+  prior_failures: number;
+  last_failure_at: string | null;
+  extracted_from_log: boolean;
+  full_log: string;
+}
+
+export interface MailForeignLogin {
+  at: string | null;
+  ip: string | null;
+  country: string | null;
+  account: string;
+  is_attacker_ip: boolean;
+  full_log: string;
+}
+
+export interface MailCompromisesResult {
+  days: number;
+  include_local: boolean;
+  home_country: string;
+  total_9701: number;
+  with_srcip_9701: number;
+  with_geo_9701: number;
+  used_rip_fallback: boolean;
+  possible_compromises: MailCompromiseHit[];
+  foreign_geo_source: 'wazuh_geolocation' | 'netshield_geoip' | 'unavailable';
+  foreign_total: number;
+  foreign_countries: { country: string; logins: number; accounts: number }[];
+  foreign_logins: MailForeignLogin[];
+  diagnostics: string[];
+}
+
+export interface MailSmtpRule {
+  rule_id: string;
+  description: string;
+  level: number;
+  groups: string[];
+  count: number;
+  last_at: string | null;
+}
+
+export interface MailSmtpResult {
+  minutes: number;
+  interval: string;
+  location_prefix: string;
+  total: number;
+  unique_ips: number;
+  timeline: { at: string; count: number }[];
+  rules: MailSmtpRule[];
+  top_ips: { ip: string; country: string | null; count: number; last_at: string | null }[];
+  recent: {
+    at: string | null;
+    ip: string | null;
+    country: string | null;
+    user: string | null;
+    rule_id: string;
+    rule_level: number;
+    rule_description: string;
+    location: string | null;
+    full_log: string;
+  }[];
+}
+
+export interface MailCoverageSource {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  server_label: string;
+  location: string;
+  status: 'receiving' | 'stale';
+  events_7d: number;
+  events_15m: number;
+  last_at: string | null;
+  last_rule_id: string;
+  last_rule_description: string;
+}
+
+export interface MailCoverageRule {
+  rule_id: string;
+  label: string;
+  description: string;
+  level: number;
+  role?: 'auth_failure' | 'correlation' | 'auth_success' | 'noise_heartbeat' | 'service_lifecycle';
+  groups?: string[];
+  decoder?: string;
+  count: number;
+  last_at: string | null;
+}
+
+export interface MailCoverageResult {
+  minutes: number;
+  server_label: string;
+  agent_label: string;
+  location_prefix: string;
+  sources: MailCoverageSource[];
+  dovecot_rules: MailCoverageRule[];
+  other_rules: MailCoverageRule[];
+  restarts_9703: number;
+  future_backlog: string[];
+}
+

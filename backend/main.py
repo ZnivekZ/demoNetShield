@@ -46,6 +46,7 @@ from routers import fibot_documents
 from routers import network_activity as network_activity_router
 from routers import block_candidates as block_candidates_router
 from routers import proxies as proxies_router
+from routers import mail as mail_router
 
 from routers import reputation as reputation_router
 from routers import dhcp as dhcp_router
@@ -525,6 +526,7 @@ app.include_router(fibot_documents.router)
 app.include_router(network_activity_router.router)
 app.include_router(block_candidates_router.router)
 app.include_router(proxies_router.router)
+app.include_router(mail_router.router)
 
 
 

@@ -46,6 +46,7 @@ import {
   Bot,
   ScrollText,
   Globe2,
+  Mail,
 } from 'lucide-react';
 import { useState } from 'react';
 import { GlobalSearch } from './common/GlobalSearch';
@@ -72,6 +73,7 @@ const navGroups = [
       { to: '/network', icon: Network, label: 'Red', end: true },
       { to: '/network/activity', icon: Activity, label: 'Actividad de red', end: false },
       { to: '/proxies', icon: Globe2, label: 'Proxies y sitios', end: false },
+      { to: '/mail', icon: Mail, label: 'Servidor de mail', end: false },
       { to: '/recolector', icon: ScrollText, label: 'Recolector', end: true },
       { to: '/firewall', icon: Flame, label: 'Firewall', end: false },
       { to: '/blocklist', icon: Ban, label: 'Lista de bloqueo', end: false },

@@ -35,6 +35,7 @@ import FirewallPage from './components/firewall/FirewallPage';
 import NetworkPage from './components/network/NetworkPage';
 import NetworkActivityPage from './components/network/NetworkActivityPage';
 import ProxiesPage from './components/proxies/ProxiesPage';
+import MailPage from './components/mail/MailPage';
 import ReportsPage from './components/reports/ReportsPage';
 // New pages
 import { QuickView } from './components/security/QuickView';
@@ -104,6 +105,7 @@ export default function App() {
               <Route path="/network" element={<NetworkPage />} />
               <Route path="/network/activity" element={<NetworkActivityPage />} />
               <Route path="/proxies" element={<ProxiesPage />} />
+              <Route path="/mail" element={<MailPage />} />
               <Route path="/recolector" element={<RecolectorPage />} />
               <Route path="/firewall" element={<FirewallPage />} />
 

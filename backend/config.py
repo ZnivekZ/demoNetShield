@@ -84,6 +84,13 @@ class Settings(BaseSettings):
     wazuh_indexer_password: str = ""
     wazuh_indexer_verify_ssl: bool = False
 
+    # ── Servidor de mail (observabilidad solo lectura vía Wazuh Indexer) ────
+    mail_server_label: str = "patora"
+    mail_agent_name: str = "loki"
+    mail_log_location_prefix: str = "/var/log/wazuh-patora/mail-"
+    mail_home_country: str = "Argentina"
+    mail_home_country_code: str = "AR"
+
 
     # ── Groq AI (Daily Security Digest) ──────────────────────────────────────
     # Clave gratuita: https://console.groq.com/keys

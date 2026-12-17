@@ -5,6 +5,12 @@ import type {
   ProxySiteCatalog,
   ProxySiteDetail,
   ProxyMultiSiteResult,
+  MailOverview,
+  MailAccountDetail,
+  MailEventsResult,
+  MailCompromisesResult,
+  MailSmtpResult,
+  MailCoverageResult,
   ActivityParticipant,
   ActivityAccess,
   ActivityDirection,
@@ -642,6 +648,35 @@ export const proxiesApi = {
     api.get<APIResponse<ProxySiteDetail>>(`/proxies/sites/${encodeURIComponent(domain)}`, { params: { minutes } }).then(r => r.data),
   multiSiteIps: (minutes: number, page: number) =>
     api.get<APIResponse<ProxyMultiSiteResult>>('/proxies/ips/multi-site', { params: { minutes, page } }).then(r => r.data),
+};
+
+export const mailApi = {
+  overview: (minutes: number, includeLocal: boolean) =>
+    api.get<APIResponse<MailOverview>>('/mail/overview', {
+      params: { minutes, include_local: includeLocal },
+    }).then(r => r.data),
+  accountDetail: (account: string, minutes: number, includeLocal: boolean) =>
+    api.get<APIResponse<MailAccountDetail>>(`/mail/accounts/${encodeURIComponent(account)}`, {
+      params: { minutes, include_local: includeLocal },
+    }).then(r => r.data),
+  events: (params: {
+    minutes: number;
+    include_local: boolean;
+    account?: string;
+    ip?: string;
+    rule_id?: string;
+    page?: number;
+    page_size?: number;
+  }) =>
+    api.get<APIResponse<MailEventsResult>>('/mail/events', { params }).then(r => r.data),
+  compromises: (days: number, includeLocal: boolean) =>
+    api.get<APIResponse<MailCompromisesResult>>('/mail/compromises', {
+      params: { days, include_local: includeLocal },
+    }).then(r => r.data),
+  smtp: (minutes: number) =>
+    api.get<APIResponse<MailSmtpResult>>('/mail/smtp', { params: { minutes } }).then(r => r.data),
+  coverage: (minutes: number) =>
+    api.get<APIResponse<MailCoverageResult>>('/mail/coverage', { params: { minutes } }).then(r => r.data),
 };
 
 /* ── Helpers ────────────────────────────────────────────────────── */

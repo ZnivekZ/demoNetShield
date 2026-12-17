@@ -1,5 +1,6 @@
 """Focused tests for read-only mail server observability; no live Wazuh required."""
 import asyncio
+from datetime import datetime, timezone
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -13,7 +14,7 @@ from routers import mail as mail_router
 from services import mail_observability as mail
 
 
-def _overview_raw(
+def _geo_raw(
     *,
     ar_ips: int = 58,
     foreign_ips: int = 632,
@@ -25,6 +26,29 @@ def _overview_raw(
             {"key": "Brazil", "doc_count": 320, "ips": {"value": 180}},
             {"key": "Argentina", "doc_count": 90, "ips": {"value": ar_ips}},
         ]
+    return {
+        "hits": {"total": {"value": 1206}, "hits": []},
+        "aggregations": {
+            "geo_home": {"doc_count": 90, "ips": {"value": ar_ips}},
+            "geo_foreign": {"doc_count": 1110, "ips": {"value": foreign_ips}},
+            "geo_missing": {"doc_count": 6, "ips": {"value": missing_ips}},
+            "top_countries": {"buckets": top_countries},
+            "ip_country_map": {
+                "by_ip": {
+                    "buckets": [
+                        {
+                            "key": "41.139.37.221",
+                            "doc_count": 85,
+                            "pais": {"buckets": [{"key": "South Africa", "doc_count": 85}]},
+                        }
+                    ]
+                }
+            },
+        },
+    }
+
+
+def _overview_raw():
     return {
         "hits": {"total": {"value": 1209}, "hits": []},
         "aggregations": {
@@ -96,10 +120,6 @@ def _overview_raw(
                 },
                 "mails_unicos": {"value": 48},
                 "ips_unicas": {"value": 694},
-                "geo_home": {"doc_count": 90, "ips": {"value": ar_ips}},
-                "geo_foreign": {"doc_count": 1110, "ips": {"value": foreign_ips}},
-                "geo_missing": {"doc_count": 6, "ips": {"value": missing_ips}},
-                "top_countries": {"buckets": top_countries},
                 "por_agente": {"buckets": [{"key": "loki", "doc_count": 1206}]},
             },
         },
@@ -142,18 +162,34 @@ class MailHelpersTests(unittest.TestCase):
         self.assertEqual(mail.interval_for_minutes(1440), "30m")
         self.assertEqual(mail.interval_for_minutes(10080), "6h")
 
+    def test_alerts_index_targets_only_daily_indices_for_window(self):
+        anchor = datetime(2026, 12, 17, 11, 10, tzinfo=timezone.utc)
+        self.assertEqual(
+            mail.alerts_index_for_minutes(5, anchor=anchor),
+            "wazuh-alerts-4.x-2026.12.17",
+        )
+        self.assertEqual(
+            mail.alerts_index_for_minutes(1440, anchor=anchor),
+            "wazuh-alerts-4.x-2026.12.16,wazuh-alerts-4.x-2026.12.17",
+        )
+
+    def test_format_429_circuit_breaker_error(self):
+        msg = mail._format_indexer_http_error(
+            429,
+            '{"error":{"root_cause":[{"type":"circuit_breaking_exception"}]}}',
+        )
+        self.assertIn("memoria JVM", msg)
+        self.assertIn("429", msg)
+
 
 class MailServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         mail.clear_cache()
 
     async def test_overview_uses_wazuh_geolocation_and_keeps_variants_separate(self):
-        comp_stub = {
-            "possible_compromises": [],
-            "diagnostics": [],
-        }
-        with patch.object(mail, "_search_alerts", new=AsyncMock(return_value=_overview_raw())), \
-             patch.object(mail, "compromises", new=AsyncMock(return_value=comp_stub)):
+        with patch.object(
+            mail, "_search_alerts", new=AsyncMock(side_effect=[_overview_raw(), _geo_raw()])
+        ):
             data = await mail.overview(minutes=1440, include_local=False)
 
         self.assertEqual(data["total_failures"], 1206)
@@ -163,6 +199,7 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["local_failures_total"], 42)
         self.assertEqual(data["rule_counts"]["9751"], 3)
         self.assertEqual(data["rule_counts"]["100101"], 0)
+        self.assertFalse(data["compromise_summary"]["checked"])
 
         # Variants remain un-normalized (separate rows)
         account_names = [row["account"] for row in data["accounts"]]
@@ -172,6 +209,7 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(data["accounts"][0]["pattern"], "brute_force")
         self.assertEqual(data["accounts"][1]["pattern"], "distributed")
+        self.assertEqual(data["top_ips"][0]["country"], "South Africa")
 
         # Wazuh GeoLocation card values
         geo = data["geo_origin"]
@@ -182,10 +220,10 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(geo["foreign_percent"], 91.1, places=1)
 
     async def test_overview_geo_degrades_gracefully_when_wazuh_and_local_geoip_missing(self):
-        raw_no_geo = _overview_raw(ar_ips=0, foreign_ips=0, missing_ips=694, top_countries=[])
-        with patch.object(mail, "_search_alerts", new=AsyncMock(return_value=raw_no_geo)), \
-             patch.object(mail, "_geoip_db_loaded", return_value=False), \
-             patch.object(mail, "compromises", new=AsyncMock(return_value={"possible_compromises": [], "diagnostics": []})):
+        empty_geo = _geo_raw(ar_ips=0, foreign_ips=0, missing_ips=694, top_countries=[])
+        with patch.object(
+            mail, "_search_alerts", new=AsyncMock(side_effect=[_overview_raw(), empty_geo])
+        ), patch.object(mail, "_geoip_db_loaded", return_value=False):
             data = await mail.overview(minutes=1440, include_local=False)
 
         geo = data["geo_origin"]
@@ -197,8 +235,9 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(geo["note"])
 
     async def test_overview_geo_falls_back_to_local_geoip_when_wazuh_missing(self):
-        raw_no_geo = _overview_raw(ar_ips=0, foreign_ips=0, missing_ips=2, top_countries=[])
-        raw_no_geo["aggregations"]["auth_failures"]["ips_unicas"]["value"] = 2
+        raw_ov = _overview_raw()
+        raw_ov["aggregations"]["auth_failures"]["ips_unicas"]["value"] = 2
+        empty_geo = _geo_raw(ar_ips=0, foreign_ips=0, missing_ips=2, top_countries=[])
         fallback_ips = {
             "hits": {"total": {"value": 2}, "hits": []},
             "aggregations": {
@@ -211,10 +250,10 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
             },
         }
         fake_lookup = lambda ip: ("ZA", "South Africa") if ip.startswith("41.") else ("AR", "Argentina")
-        with patch.object(mail, "_search_alerts", new=AsyncMock(side_effect=[raw_no_geo, fallback_ips])), \
-             patch.object(mail, "_geoip_db_loaded", return_value=True), \
-             patch.object(mail, "_lookup_local_country", side_effect=fake_lookup), \
-             patch.object(mail, "compromises", new=AsyncMock(return_value={"possible_compromises": [], "diagnostics": []})):
+        with patch.object(
+            mail, "_search_alerts", new=AsyncMock(side_effect=[raw_ov, empty_geo, fallback_ips])
+        ), patch.object(mail, "_geoip_db_loaded", return_value=True), \
+             patch.object(mail, "_lookup_local_country", side_effect=fake_lookup):
             data = await mail.overview(minutes=1440, include_local=False)
 
         geo = data["geo_origin"]
@@ -223,6 +262,24 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(geo["foreign_ips"], 1)
         self.assertEqual(geo["home_ips"], 1)
         self.assertAlmostEqual(geo["foreign_percent"], 50.0, places=1)
+
+    async def test_overview_survives_geolocation_field_error_and_tries_keyword(self):
+        with patch.object(
+            mail,
+            "_search_alerts",
+            new=AsyncMock(
+                side_effect=[
+                    _overview_raw(),
+                    RuntimeError("HTTP 400: Fielddata is disabled on text fields"),
+                    _geo_raw(),
+                ]
+            ),
+        ):
+            data = await mail.overview(minutes=5, include_local=False)
+
+        self.assertEqual(data["total_failures"], 1206)
+        self.assertTrue(data["geo_origin"]["available"])
+        self.assertEqual(data["geo_origin"]["foreign_ips"], 632)
 
     async def test_compromises_falls_back_to_rip_from_full_log_when_9701_lacks_srcip(self):
         attackers_raw = {
@@ -394,7 +451,7 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         user_filter = next(f for f in first_query_filters if "terms" in f and "data.srcuser" in f["terms"])
         self.assertEqual(set(user_filter["terms"]["data.srcuser"]), {"bdelpino", "<bdelpino>"})
 
-    async def test_overview_does_not_deadlock_when_calling_real_compromises(self):
+    async def test_overview_reuses_cached_compromises_without_deadlock(self):
         attackers_raw = {
             "hits": {"total": {"value": 0}, "hits": []},
             "aggregations": {"ips_unicas": {"value": 0}, "top_ips": {"buckets": []}},
@@ -406,13 +463,15 @@ class MailServiceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             mail,
             "_search_alerts",
-            new=AsyncMock(side_effect=[_overview_raw(), attackers_raw, probe_raw]),
+            new=AsyncMock(side_effect=[attackers_raw, probe_raw, _overview_raw(), _geo_raw()]),
         ):
+            await asyncio.wait_for(mail.compromises(days=7, include_local=False), timeout=2.0)
             data = await asyncio.wait_for(
-                mail.overview(minutes=1440, include_local=False),
+                mail.overview(minutes=5, include_local=False),
                 timeout=2.0,
             )
         self.assertEqual(data["total_failures"], 1206)
+        self.assertTrue(data["compromise_summary"]["checked"])
         self.assertEqual(data["compromise_summary"]["possible_compromises"], 0)
         self.assertIsNone(data["compromise_summary"]["error"])
 

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Globe2, ShieldAlert } from 'lucide-react';
 import { useMailCompromises } from '../../hooks/useMail';
-import { formatNumber, formatWhen } from './mailFormat';
+import { formatApiError, formatNumber, formatWhen } from './mailFormat';
 
 const DAY_OPTIONS = [
   { value: 1, label: 'Últimas 24 h' },
@@ -54,8 +54,8 @@ export default function MailCompromisesTab({
         </p>
       )}
       {query.isError && (
-        <p className="glass-card p-4 text-sm text-red-300">
-          No se pudo completar el análisis de compromisos. {String(query.error)}
+        <p className="glass-card border border-red-500/30 p-4 text-sm text-red-300">
+          {formatApiError(query.error)}
         </p>
       )}
 
@@ -86,8 +86,9 @@ export default function MailCompromisesTab({
                 </h3>
               </div>
               <span className="text-xs text-surface-500">
-                {formatNumber(data.total_9701)} logins 9701 evaluados en {data.days}{' '}
-                {data.days === 1 ? 'día' : 'días'}
+                {data.used_rip_fallback
+                  ? `Últimos 500 de ${formatNumber(data.total_9701)} logins 9701 (fallback rip=)`
+                  : `${formatNumber(data.total_9701)} logins 9701 totales en ${data.days} ${data.days === 1 ? 'día' : 'días'}`}
               </span>
             </div>
 

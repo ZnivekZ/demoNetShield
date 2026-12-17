@@ -37,6 +37,27 @@ export const formatPeriodLabel = (minutes: number) =>
         ? `${minutes / 60} h`
         : `${minutes} min`;
 
+export function formatApiError(error: unknown): string {
+  if (error && typeof error === 'object') {
+    const maybeAxios = error as {
+      response?: { data?: { detail?: unknown; error?: unknown } };
+      message?: string;
+    };
+    const detail = maybeAxios.response?.data?.detail;
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail;
+    }
+    const apiErr = maybeAxios.response?.data?.error;
+    if (typeof apiErr === 'string' && apiErr.trim()) {
+      return apiErr;
+    }
+    if (typeof maybeAxios.message === 'string' && maybeAxios.message.trim()) {
+      return maybeAxios.message;
+    }
+  }
+  return String(error ?? 'Error desconocido');
+}
+
 export function patternBadgeClass(pattern: MailAttackPattern | undefined): string {
   switch (pattern) {
     case 'brute_force':

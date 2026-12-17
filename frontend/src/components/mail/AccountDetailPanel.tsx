@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Clock, Globe2, ShieldAlert, X } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useMailAccountDetail } from '../../hooks/useMail';
-import { formatIntervalLabel, formatNumber, formatWhen, patternBadgeClass } from './mailFormat';
+import { formatApiError, formatIntervalLabel, formatNumber, formatWhen, patternBadgeClass } from './mailFormat';
 
 export default function AccountDetailPanel({
   account,
@@ -60,7 +60,7 @@ export default function AccountDetailPanel({
       <div className="space-y-5 p-4 sm:p-5">
         {detail.isLoading && <p className="text-sm text-surface-400">Consultando la cuenta en Wazuh Indexer…</p>}
         {detail.isError && (
-          <p className="text-sm text-red-300">No se pudo consultar el detalle. {String(detail.error)}</p>
+          <p className="text-sm text-red-300">{formatApiError(detail.error)}</p>
         )}
         {data && !data.found && (
           <p className="text-sm text-surface-400">No hay fallos registrados para esta cuenta en el período.</p>

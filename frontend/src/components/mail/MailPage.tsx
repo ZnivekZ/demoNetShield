@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -18,6 +19,7 @@ import MailCompromisesTab from './MailCompromisesTab';
 import MailCoverageTab from './MailCoverageTab';
 import MailSmtpTab from './MailSmtpTab';
 import {
+  formatApiError,
   formatIntervalLabel,
   formatNumber,
   formatPercent,
@@ -177,6 +179,7 @@ export default function MailPage() {
   const [eventRuleFilter, setEventRuleFilter] = useState('');
   const [eventPage, setEventPage] = useState(1);
 
+  const queryClient = useQueryClient();
   const overview = useMailOverview(minutes, includeLocal);
   const eventsQuery = useMailEvents(
     {
@@ -300,6 +303,9 @@ export default function MailPage() {
             onClick={() => {
               void overview.refetch();
               if (tab === 'auth' && authSubView === 'events') void eventsQuery.refetch();
+              if (tab === 'compromises') void queryClient.invalidateQueries({ queryKey: ['mail', 'compromises'] });
+              if (tab === 'smtp') void queryClient.invalidateQueries({ queryKey: ['mail', 'smtp'] });
+              if (tab === 'coverage') void queryClient.invalidateQueries({ queryKey: ['mail', 'coverage'] });
             }}
             className="btn-secondary flex items-center gap-2 text-sm"
           >
@@ -353,8 +359,8 @@ export default function MailPage() {
         <p className="glass-card p-4 text-sm text-surface-400">Consultando Wazuh Indexer…</p>
       )}
       {overview.isError && (
-        <p className="glass-card p-4 text-sm text-red-300">
-          No se pudo consultar el panel de mail. {String(overview.error)}
+        <p className="glass-card border border-red-500/30 p-4 text-sm text-red-300">
+          {formatApiError(overview.error)}
         </p>
       )}
 
@@ -373,6 +379,21 @@ export default function MailPage() {
                 className="text-brand-300 hover:underline"
               >
                 Abrir Compromisos (9701) →
+              </button>
+            </div>
+          ) : data.compromise_summary.checked === false ? (
+            <div className="glass-card flex flex-wrap items-center justify-between gap-2 border border-surface-700/70 p-2.5 text-xs text-surface-300">
+              <span className="flex items-center gap-2">
+                <ShieldAlert size={14} className="text-cyan-400" />
+                Cruce de posibles compromisos (9701 · últimos {data.compromise_summary.days} días) bajo demanda para
+                minimizar carga en Wazuh Indexer.
+              </span>
+              <button
+                type="button"
+                onClick={() => setTab('compromises')}
+                className="font-medium text-brand-300 hover:underline"
+              >
+                Verificar compromisos (9701) →
               </button>
             </div>
           ) : compromiseCount > 0 ? (
@@ -882,9 +903,7 @@ export default function MailPage() {
                       <p className="text-sm text-surface-400">Consultando últimos fallos…</p>
                     )}
                     {eventsQuery.isError && (
-                      <p className="text-sm text-red-300">
-                        No se pudieron consultar los eventos. {String(eventsQuery.error)}
-                      </p>
+                      <p className="text-sm text-red-300">{formatApiError(eventsQuery.error)}</p>
                     )}
 
                     {eventsQuery.data && (

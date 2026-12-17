@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { Activity, Send } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useMailSmtp } from '../../hooks/useMail';
-import { formatIntervalLabel, formatNumber, formatWhen } from './mailFormat';
+import { formatApiError, formatIntervalLabel, formatNumber, formatWhen } from './mailFormat';
 
 export default function MailSmtpTab({
   minutes,
@@ -50,8 +50,8 @@ export default function MailSmtpTab({
         <p className="glass-card p-4 text-sm text-surface-400">Consultando alertas Postfix / SMTP…</p>
       )}
       {query.isError && (
-        <p className="glass-card p-4 text-sm text-red-300">
-          No se pudieron consultar las alertas SMTP/Postfix. {String(query.error)}
+        <p className="glass-card border border-red-500/30 p-4 text-sm text-red-300">
+          {formatApiError(query.error)}
         </p>
       )}
 

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Clock, Radar, Server } from 'lucide-react';
 import { useMailCoverage } from '../../hooks/useMail';
-import { formatNumber, formatWhen } from './mailFormat';
+import { formatApiError, formatNumber, formatWhen } from './mailFormat';
 
 const ROLE_NOTES: Record<string, { label: string; cls: string }> = {
   auth_failure: { label: 'Contada en fallos', cls: 'text-red-300' },
@@ -29,8 +29,8 @@ export default function MailCoverageTab({
         </p>
       )}
       {query.isError && (
-        <p className="glass-card p-4 text-sm text-red-300">
-          No se pudo consultar la cobertura. {String(query.error)}
+        <p className="glass-card border border-red-500/30 p-4 text-sm text-red-300">
+          {formatApiError(query.error)}
         </p>
       )}
 

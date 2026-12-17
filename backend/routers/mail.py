@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import ipaddress
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from schemas.common import APIResponse
 from services import mail_observability as mail
 
+logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/mail", tags=["Mail"])
 MAX_MINUTES = 7 * 24 * 60
 
@@ -24,6 +26,7 @@ async def overview(
     try:
         return APIResponse.ok(await mail.overview(minutes=minutes, include_local=include_local))
     except Exception as exc:
+        logger.error("mail_overview_failed", minutes=minutes, error=str(exc))
         raise HTTPException(502, f"No se pudo consultar el panel de mail: {exc}") from exc
 
 
@@ -41,6 +44,7 @@ async def account_detail(
             await mail.account_detail(cleaned, minutes=minutes, include_local=include_local)
         )
     except Exception as exc:
+        logger.error("mail_account_detail_failed", account=cleaned, minutes=minutes, error=str(exc))
         raise HTTPException(502, f"No se pudo consultar el detalle de la cuenta: {exc}") from exc
 
 
@@ -76,6 +80,7 @@ async def events(
             )
         )
     except Exception as exc:
+        logger.error("mail_events_failed", minutes=minutes, error=str(exc))
         raise HTTPException(502, f"No se pudieron consultar los eventos de mail: {exc}") from exc
 
 
@@ -87,6 +92,7 @@ async def compromises(
     try:
         return APIResponse.ok(await mail.compromises(days=days, include_local=include_local))
     except Exception as exc:
+        logger.error("mail_compromises_failed", days=days, error=str(exc))
         raise HTTPException(502, f"No se pudieron verificar posibles compromisos: {exc}") from exc
 
 
@@ -95,6 +101,7 @@ async def smtp_postfix(minutes: int = Depends(valid_period)) -> APIResponse:
     try:
         return APIResponse.ok(await mail.smtp_postfix(minutes=minutes))
     except Exception as exc:
+        logger.error("mail_smtp_failed", minutes=minutes, error=str(exc))
         raise HTTPException(502, f"No se pudieron consultar las alertas SMTP/Postfix: {exc}") from exc
 
 
@@ -103,4 +110,5 @@ async def coverage(minutes: int = Depends(valid_period)) -> APIResponse:
     try:
         return APIResponse.ok(await mail.coverage(minutes=minutes))
     except Exception as exc:
+        logger.error("mail_coverage_failed", minutes=minutes, error=str(exc))
         raise HTTPException(502, f"No se pudo consultar la cobertura de mail: {exc}") from exc

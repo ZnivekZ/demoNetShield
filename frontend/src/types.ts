@@ -2676,6 +2676,7 @@ export interface MailLocalAccount {
 
 export interface MailCompromiseSummary {
   days: number;
+  checked?: boolean;
   possible_compromises: number;
   affected_ips: number;
   affected_accounts: string[];

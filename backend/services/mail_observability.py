@@ -16,9 +16,10 @@ from typing import Any
 import httpx
 
 from config import get_settings
-from services.fibot_queries import index_search
+from services.wazuh_indexer import get_indexer_client
 
 ALERTS = "wazuh-alerts-4.x-*"
+ALERTS_PREFIX = "wazuh-alerts-4.x-"
 TIMEZONE_OFFSET = "-03:00"
 CACHE_TTL_SECONDS = 45.0
 
@@ -237,14 +238,83 @@ async def _cached(key: tuple[Any, ...], producer) -> dict[str, Any]:
         return data
 
 
-async def _search_alerts(body: dict[str, Any]) -> dict[str, Any]:
-    try:
-        return await index_search(ALERTS, body)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {}}
-        detail = (exc.response.text or "")[:300]
-        raise RuntimeError(f"Wazuh Indexer HTTP {exc.response.status_code}: {detail}") from exc
+def alerts_index_for_minutes(minutes: int, *, anchor: datetime | None = None) -> str:
+    """Target only the daily wazuh-alerts-4.x-YYYY.MM.DD indices covering the window.
+
+    Avoids opening dozens/hundreds of historical shards on low-RAM Wazuh Indexer nodes.
+    Includes a 6-hour margin on both ends for timezone / rollover safety.
+    """
+    end = (anchor or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    start = end - timedelta(minutes=minutes) - timedelta(hours=6)
+    end_pad = end + timedelta(hours=6)
+    days: list[str] = []
+    cursor = start.date()
+    last_day = end_pad.date()
+    while cursor <= last_day:
+        days.append(f"{ALERTS_PREFIX}{cursor.strftime('%Y.%m.%d')}")
+        cursor += timedelta(days=1)
+    if not days or len(days) > 35:
+        return ALERTS
+    return ",".join(days)
+
+
+def _format_indexer_http_error(status_code: int, body_text: str) -> str:
+    snippet = (body_text or "")[:300]
+    if status_code == 429 and "circuit_breaking_exception" in snippet:
+        return (
+            "Wazuh Indexer sin memoria JVM disponible (HTTP 429 · circuit_breaking_exception). "
+            "Aumentá el heap en /etc/wazuh-indexer/jvm.options o cerrá índices viejos."
+        )
+    if status_code == 429:
+        return f"Wazuh Indexer saturado (HTTP 429): {snippet}"
+    return f"Wazuh Indexer HTTP {status_code}: {snippet}"
+
+
+async def _search_alerts(
+    body: dict[str, Any],
+    *,
+    index: str | None = None,
+) -> dict[str, Any]:
+    """Execute a read-only search on targeted daily alert indices with transient retry."""
+    client = get_indexer_client()
+    if not client.is_configured():
+        raise RuntimeError("Wazuh Indexer sin configurar (WAZUH_INDEXER_URL vacío)")
+
+    target_index = index or ALERTS
+    params = {"ignore_unavailable": "true", "allow_no_indices": "true"}
+
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            async with client._get_request_lock():
+                response = await client._get_client().post(
+                    f"/{target_index}/_search",
+                    params=params,
+                    json=body,
+                )
+            if response.status_code == 404:
+                return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {}}
+            if response.status_code >= 400:
+                raise RuntimeError(_format_indexer_http_error(response.status_code, response.text))
+            raw = response.json()
+            if "hits" not in raw:
+                raise RuntimeError("Respuesta inesperada de Wazuh Indexer (sin bloque hits)")
+            return raw
+        except (
+            httpx.ConnectTimeout,
+            httpx.ConnectError,
+            httpx.ReadError,
+            httpx.RemoteProtocolError,
+        ) as exc:
+            last_exc = exc
+            await client._reset_client()
+            if attempt == 0:
+                await asyncio.sleep(0.25)
+                continue
+            raise RuntimeError(
+                f"Error de conexión con Wazuh Indexer ({type(exc).__name__}): {exc}"
+            ) from exc
+    raise RuntimeError(f"No se pudo consultar Wazuh Indexer: {last_exc}")
 
 
 def _merge_timelines(
@@ -271,131 +341,208 @@ def _merge_timelines(
     return [by_key[k] for k in sorted(by_key)]
 
 
-async def _compute_geo_origin(
-    auth_agg: dict[str, Any],
+async def _fetch_geo_origin(
     total_unique_ips: int,
     bounds: dict[str, str],
     include_local: bool,
-) -> dict[str, Any]:
-    """Build foreign-IP breakdown from Wazuh GeoLocation, falling back cleanly."""
+    top_ip_keys: list[str],
+    *,
+    index: str,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Build foreign-IP breakdown + per-IP countries in isolation so mapping quirks never break overview."""
     settings = get_settings()
     home_country = settings.mail_home_country
     home_code = settings.mail_home_country_code.upper()
+    ip_countries: dict[str, str] = {}
 
-    ar_ips = int(((auth_agg.get("geo_home") or {}).get("ips") or {}).get("value") or 0)
-    foreign_ips = int(((auth_agg.get("geo_foreign") or {}).get("ips") or {}).get("value") or 0)
-    unknown_ips = int(((auth_agg.get("geo_missing") or {}).get("ips") or {}).get("value") or 0)
-    country_buckets = (auth_agg.get("top_countries") or {}).get("buckets") or []
-
-    # 1. Primary path: Wazuh Indexer populated GeoLocation.country_name
-    if ar_ips > 0 or foreign_ips > 0 or country_buckets:
-        known_total = ar_ips + foreign_ips
-        denom = total_unique_ips if total_unique_ips > 0 else known_total
-        top_countries = [
-            {
-                "country": str(b.get("key") or ""),
-                "ips": int(((b.get("ips") or {}).get("value")) or 0),
-                "attempts": int(b.get("doc_count") or 0),
-                "is_home": str(b.get("key") or "").lower() == home_country.lower(),
-            }
-            for b in country_buckets
-            if b.get("key")
-        ]
-        top_countries.sort(key=lambda row: (-row["ips"], -row["attempts"], row["country"]))
-        return {
-            "source": "wazuh_geolocation",
-            "available": True,
-            "home_country": home_country,
-            "total_unique_ips": total_unique_ips,
-            "foreign_ips": foreign_ips,
-            "home_ips": ar_ips,
-            "unknown_ips": unknown_ips,
-            "foreign_percent": round(100.0 * foreign_ips / denom, 1) if denom > 0 else 0.0,
-            "partial": False,
-            "note": None,
-            "top_countries": top_countries[:8],
-        }
-
-    # No attacking IPs at all in the period -> cleanly 0
     if total_unique_ips == 0:
-        return {
-            "source": "wazuh_geolocation",
-            "available": True,
-            "home_country": home_country,
-            "total_unique_ips": 0,
-            "foreign_ips": 0,
-            "home_ips": 0,
-            "unknown_ips": 0,
-            "foreign_percent": 0.0,
-            "partial": False,
-            "note": None,
-            "top_countries": [],
-        }
+        return (
+            {
+                "source": "wazuh_geolocation",
+                "available": True,
+                "home_country": home_country,
+                "total_unique_ips": 0,
+                "foreign_ips": 0,
+                "home_ips": 0,
+                "unknown_ips": 0,
+                "foreign_percent": 0.0,
+                "partial": False,
+                "note": None,
+                "top_countries": [],
+            },
+            ip_countries,
+        )
+
+    # 1. Primary path: Wazuh Indexer GeoLocation (try country_name, then .keyword on mapping error)
+    geo_errors: list[str] = []
+    for country_field in ("GeoLocation.country_name", "GeoLocation.country_name.keyword"):
+        try:
+            aggs: dict[str, Any] = {
+                "geo_home": {
+                    "filter": {"term": {country_field: home_country}},
+                    "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
+                },
+                "geo_foreign": {
+                    "filter": {
+                        "bool": {
+                            "filter": [{"exists": {"field": country_field}}],
+                            "must_not": [{"term": {country_field: home_country}}],
+                        }
+                    },
+                    "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
+                },
+                "geo_missing": {
+                    "filter": {
+                        "bool": {"must_not": [{"exists": {"field": country_field}}]}
+                    },
+                    "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
+                },
+                "top_countries": {
+                    "terms": {"field": country_field, "size": 10},
+                    "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
+                },
+            }
+            if top_ip_keys:
+                aggs["ip_country_map"] = {
+                    "filter": {"terms": {"data.srcip": top_ip_keys[:50]}},
+                    "aggs": {
+                        "by_ip": {
+                            "terms": {"field": "data.srcip", "size": 50},
+                            "aggs": {"pais": {"terms": {"field": country_field, "size": 1}}},
+                        }
+                    },
+                }
+
+            raw_geo = await _search_alerts({
+                "size": 0,
+                "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local)]}},
+                "aggs": aggs,
+            }, index=index)
+            ga = raw_geo.get("aggregations") or {}
+            ar_ips = int(((ga.get("geo_home") or {}).get("ips") or {}).get("value") or 0)
+            foreign_ips = int(((ga.get("geo_foreign") or {}).get("ips") or {}).get("value") or 0)
+            unknown_ips = int(((ga.get("geo_missing") or {}).get("ips") or {}).get("value") or 0)
+            country_buckets = (ga.get("top_countries") or {}).get("buckets") or []
+
+            for ip_b in (((ga.get("ip_country_map") or {}).get("by_ip") or {}).get("buckets") or []):
+                ip_val = str(ip_b.get("key") or "")
+                pb = (ip_b.get("pais") or {}).get("buckets") or []
+                if ip_val and pb and pb[0].get("key"):
+                    ip_countries[ip_val] = str(pb[0]["key"])
+
+            if ar_ips > 0 or foreign_ips > 0 or country_buckets:
+                known_total = ar_ips + foreign_ips
+                denom = total_unique_ips if total_unique_ips > 0 else known_total
+                top_countries = [
+                    {
+                        "country": str(b.get("key") or ""),
+                        "ips": int(((b.get("ips") or {}).get("value")) or 0),
+                        "attempts": int(b.get("doc_count") or 0),
+                        "is_home": str(b.get("key") or "").lower() == home_country.lower(),
+                    }
+                    for b in country_buckets
+                    if b.get("key")
+                ]
+                top_countries.sort(key=lambda row: (-row["ips"], -row["attempts"], row["country"]))
+                return (
+                    {
+                        "source": "wazuh_geolocation",
+                        "available": True,
+                        "home_country": home_country,
+                        "total_unique_ips": total_unique_ips,
+                        "foreign_ips": foreign_ips,
+                        "home_ips": ar_ips,
+                        "unknown_ips": unknown_ips,
+                        "foreign_percent": round(100.0 * foreign_ips / denom, 1) if denom > 0 else 0.0,
+                        "partial": False,
+                        "note": None,
+                        "top_countries": top_countries[:8],
+                    },
+                    ip_countries,
+                )
+            # Query succeeded cleanly with 0 GeoLocation data -> no need to try .keyword
+            break
+        except Exception as exc:
+            geo_errors.append(f"{country_field}: {str(exc)[:120]}")
+            continue
 
     # 2. Fallback path: local GeoIPService (MaxMind .mmdb) if installed
     if _geoip_db_loaded():
-        raw_ips = await _search_alerts({
-            "size": 0,
-            "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local)]}},
-            "aggs": {"ips": {"terms": {"field": "data.srcip", "size": 2000}}},
-        })
-        ip_buckets = ((raw_ips.get("aggregations") or {}).get("ips") or {}).get("buckets") or []
-        home_count = 0
-        foreign_count = 0
-        unknown_count = 0
-        countries: dict[str, dict[str, Any]] = {}
-        for bucket in ip_buckets:
-            ip = str(bucket.get("key") or "")
-            attempts = int(bucket.get("doc_count") or 0)
-            code, name = _lookup_local_country(ip)
-            if not code or code == "LOCAL":
-                unknown_count += 1
-                continue
-            label = name or code
-            if code.upper() == home_code:
-                home_count += 1
-            else:
-                foreign_count += 1
-            entry = countries.setdefault(
-                label,
-                {"country": label, "ips": 0, "attempts": 0, "is_home": code.upper() == home_code},
+        try:
+            raw_ips = await _search_alerts({
+                "size": 0,
+                "query": {"bool": {"filter": [{"range": {"timestamp": bounds}}, _auth_filter(include_local)]}},
+                "aggs": {"ips": {"terms": {"field": "data.srcip", "size": 2000}}},
+            }, index=index)
+            ip_buckets = ((raw_ips.get("aggregations") or {}).get("ips") or {}).get("buckets") or []
+            home_count = 0
+            foreign_count = 0
+            unknown_count = 0
+            countries: dict[str, dict[str, Any]] = {}
+            for bucket in ip_buckets:
+                ip = str(bucket.get("key") or "")
+                attempts = int(bucket.get("doc_count") or 0)
+                code, name = _lookup_local_country(ip)
+                if not code or code == "LOCAL":
+                    unknown_count += 1
+                    continue
+                label = name or code
+                ip_countries[ip] = label
+                if code.upper() == home_code:
+                    home_count += 1
+                else:
+                    foreign_count += 1
+                entry = countries.setdefault(
+                    label,
+                    {"country": label, "ips": 0, "attempts": 0, "is_home": code.upper() == home_code},
+                )
+                entry["ips"] += 1
+                entry["attempts"] += attempts
+            sample_total = len(ip_buckets)
+            partial = total_unique_ips > sample_total
+            ranked = sorted(countries.values(), key=lambda r: (-r["ips"], -r["attempts"], r["country"]))
+            return (
+                {
+                    "source": "netshield_geoip",
+                    "available": True,
+                    "home_country": home_country,
+                    "total_unique_ips": total_unique_ips,
+                    "foreign_ips": foreign_count,
+                    "home_ips": home_count,
+                    "unknown_ips": unknown_count,
+                    "foreign_percent": round(100.0 * foreign_count / sample_total, 1) if sample_total else 0.0,
+                    "partial": partial,
+                    "note": (
+                        "GeoLocation no vino poblado desde Wazuh; calculado con GeoLite2 local"
+                        + (f" sobre top {sample_total} IPs." if partial else ".")
+                    ),
+                    "top_countries": ranked[:8],
+                },
+                ip_countries,
             )
-            entry["ips"] += 1
-            entry["attempts"] += attempts
-        sample_total = len(ip_buckets)
-        partial = total_unique_ips > sample_total
-        ranked = sorted(countries.values(), key=lambda r: (-r["ips"], -r["attempts"], r["country"]))
-        return {
-            "source": "netshield_geoip",
-            "available": True,
-            "home_country": home_country,
-            "total_unique_ips": total_unique_ips,
-            "foreign_ips": foreign_count,
-            "home_ips": home_count,
-            "unknown_ips": unknown_count,
-            "foreign_percent": round(100.0 * foreign_count / sample_total, 1) if sample_total else 0.0,
-            "partial": partial,
-            "note": (
-                "GeoLocation no vino poblado desde Wazuh; calculado con GeoLite2 local"
-                + (f" sobre top {sample_total} IPs." if partial else ".")
-            ),
-            "top_countries": ranked[:8],
-        }
+        except Exception as exc:
+            geo_errors.append(f"GeoIP local: {str(exc)[:100]}")
 
     # 3. Graceful degradation: neither Wazuh GeoLocation nor local GeoLite2 available
-    return {
-        "source": "unavailable",
-        "available": False,
-        "home_country": home_country,
-        "total_unique_ips": total_unique_ips,
-        "foreign_ips": None,
-        "home_ips": None,
-        "unknown_ips": total_unique_ips,
-        "foreign_percent": None,
-        "partial": False,
-        "note": "GeoLocation no disponible en Wazuh Indexer ni base GeoLite2 local en NetShield.",
-        "top_countries": [],
-    }
+    note = "GeoLocation no disponible en Wazuh Indexer ni base GeoLite2 local en NetShield."
+    if geo_errors:
+        note = f"GeoLocation no disponible ({geo_errors[-1]})."
+    return (
+        {
+            "source": "unavailable",
+            "available": False,
+            "home_country": home_country,
+            "total_unique_ips": total_unique_ips,
+            "foreign_ips": None,
+            "home_ips": None,
+            "unknown_ips": total_unique_ips,
+            "foreign_percent": None,
+            "partial": False,
+            "note": note,
+            "top_countries": [],
+        },
+        ip_countries,
+    )
 
 
 async def overview(minutes: int = 5, include_local: bool = False) -> dict[str, Any]:
@@ -411,6 +558,7 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
     bounds = window(minutes)
     interval = interval_for_minutes(minutes)
     home_country = settings.mail_home_country
+    target_index = alerts_index_for_minutes(minutes)
 
     body = {
         "size": 0,
@@ -478,42 +626,18 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
                         "aggs": {
                             "cuentas_distintas": {"cardinality": {"field": "data.srcuser"}},
                             "cuentas": {"terms": {"field": "data.srcuser", "size": 5}},
-                            "pais": {"terms": {"field": "GeoLocation.country_name", "size": 1}},
                             "last": {"max": {"field": "timestamp"}},
                         },
                     },
                     "mails_unicos": {"cardinality": {"field": "data.srcuser"}},
                     "ips_unicas": {"cardinality": {"field": "data.srcip"}},
-                    "geo_home": {
-                        "filter": {"term": {"GeoLocation.country_name": home_country}},
-                        "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
-                    },
-                    "geo_foreign": {
-                        "filter": {
-                            "bool": {
-                                "filter": [{"exists": {"field": "GeoLocation.country_name"}}],
-                                "must_not": [{"term": {"GeoLocation.country_name": home_country}}],
-                            }
-                        },
-                        "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
-                    },
-                    "geo_missing": {
-                        "filter": {
-                            "bool": {"must_not": [{"exists": {"field": "GeoLocation.country_name"}}]}
-                        },
-                        "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
-                    },
-                    "top_countries": {
-                        "terms": {"field": "GeoLocation.country_name", "size": 10},
-                        "aggs": {"ips": {"cardinality": {"field": "data.srcip"}}},
-                    },
                     "por_agente": {"terms": {"field": "agent.name", "size": 10}},
                 },
             },
         },
     }
 
-    raw = await _search_alerts(body)
+    raw = await _search_alerts(body, index=target_index)
     aggs = raw.get("aggregations") or {}
     auth = aggs.get("auth_failures") or {}
     local_agg = aggs.get("local_failures") or {}
@@ -560,13 +684,18 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
             "last_at": (bucket.get("last") or {}).get("value_as_string"),
         })
 
+    raw_top_ips = (auth.get("top_ips") or {}).get("buckets") or []
+    top_ip_keys = [str(b.get("key") or "") for b in raw_top_ips if b.get("key")]
+    geo_origin, ip_countries = await _fetch_geo_origin(
+        unique_ips, bounds, include_local, top_ip_keys, index=target_index,
+    )
+
     top_ips: list[dict[str, Any]] = []
-    for bucket in (auth.get("top_ips") or {}).get("buckets") or []:
+    for bucket in raw_top_ips:
         ip = str(bucket.get("key") or "")
         if not ip:
             continue
-        country_buckets = (bucket.get("pais") or {}).get("buckets") or []
-        country = str(country_buckets[0].get("key") or "") if country_buckets else ""
+        country = ip_countries.get(ip, "")
         if not country:
             _, country = _lookup_local_country(ip)
         accounts_list = [
@@ -600,32 +729,30 @@ async def _overview_uncached(minutes: int, include_local: bool) -> dict[str, Any
         if clean_srcuser(str(b.get("key") or ""))
     ]
 
-    geo_origin = await _compute_geo_origin(auth, unique_ips, bounds, include_local)
-
-    # Lightweight 7d compromise banner summary (degrades gracefully on error)
+    # Avoid firing heavy 7-day 9701 scans on every short overview load:
+    # reuse cached 7d compromises if already computed, otherwise prompt on-demand check in tab.
     compromise_summary: dict[str, Any] = {
         "days": 7,
+        "checked": False,
         "possible_compromises": 0,
         "affected_ips": 0,
         "affected_accounts": [],
         "error": None,
         "diagnostics": [],
     }
-    try:
-        comp = await asyncio.wait_for(compromises(days=7, include_local=False), timeout=12.0)
+    cached_comp = _cache.get(("compromises", 7, False))
+    if cached_comp and (datetime.now(timezone.utc) - cached_comp[0]).total_seconds() < CACHE_TTL_SECONDS * 4:
+        comp = cached_comp[1]
         items = comp.get("possible_compromises") or []
         compromise_summary = {
             "days": 7,
+            "checked": True,
             "possible_compromises": len(items),
             "affected_ips": len({row["ip"] for row in items if row.get("ip")}),
             "affected_accounts": sorted({row["account"] for row in items if row.get("account")})[:5],
             "error": None,
             "diagnostics": comp.get("diagnostics") or [],
         }
-    except asyncio.TimeoutError:
-        compromise_summary["error"] = "La verificación rápida de compromisos (9701) superó el tiempo límite; abrila desde su pestaña."
-    except Exception as exc:
-        compromise_summary["error"] = f"No se pudo verificar posibles compromisos (9701): {str(exc)[:140]}"
 
     agents = [
         {"name": str(b.get("key") or ""), "events": int(b.get("doc_count") or 0)}
@@ -672,6 +799,7 @@ async def account_detail(
     cleaned = clean_srcuser(account)
     bounds = window(minutes)
     interval = interval_for_minutes(minutes)
+    target_index = alerts_index_for_minutes(minutes)
     variants = list(dict.fromkeys((cleaned, f"<{cleaned}>")))
 
     base_filters: list[dict[str, Any]] = [
@@ -702,14 +830,13 @@ async def account_detail(
             "top_ips": {
                 "terms": {"field": "data.srcip", "size": 15},
                 "aggs": {
-                    "pais": {"terms": {"field": "GeoLocation.country_name", "size": 1}},
                     "last": {"max": {"field": "timestamp"}},
                 },
             },
             "first": {"min": {"field": "timestamp"}},
             "last": {"max": {"field": "timestamp"}},
         },
-    })
+    }, index=target_index)
 
     attempts = _total_hits(raw)
     if attempts == 0:
@@ -724,24 +851,9 @@ async def account_detail(
     distinct_ips = int((aggs.get("ips_distintas") or {}).get("value") or 0)
     cls = classify_pattern(attempts, distinct_ips)
 
-    top_ips = []
-    for bucket in (aggs.get("top_ips") or {}).get("buckets") or []:
-        ip = str(bucket.get("key") or "")
-        if not ip:
-            continue
-        cb = (bucket.get("pais") or {}).get("buckets") or []
-        country = str(cb[0].get("key") or "") if cb else ""
-        if not country:
-            _, country = _lookup_local_country(ip)
-        top_ips.append({
-            "ip": ip,
-            "country": country or None,
-            "attempts": int(bucket.get("doc_count") or 0),
-            "last_at": (bucket.get("last") or {}).get("value_as_string"),
-        })
-
     recent = []
     protocols: set[str] = set()
+    recent_countries: dict[str, str] = {}
     for hit in (raw.get("hits") or {}).get("hits") or []:
         src = hit.get("_source") or {}
         data = src.get("data") or {}
@@ -751,15 +863,33 @@ async def account_detail(
         proto = extract_protocol(full_log)
         if proto:
             protocols.add(proto)
+        country = _country_from_source(src, ip)
+        if ip and country and ip not in recent_countries:
+            recent_countries[ip] = country
         rid = str(rule.get("id") or "")
         recent.append({
             "at": src.get("timestamp"),
             "ip": ip or None,
-            "country": _country_from_source(src, ip) or None,
+            "country": country or None,
             "rule_id": rid,
             "rule_label": rule_label(rid, str(rule.get("description") or "")),
             "agent_name": (src.get("agent") or {}).get("name"),
             "full_log": full_log,
+        })
+
+    top_ips = []
+    for bucket in (aggs.get("top_ips") or {}).get("buckets") or []:
+        ip = str(bucket.get("key") or "")
+        if not ip:
+            continue
+        country = recent_countries.get(ip, "")
+        if not country:
+            _, country = _lookup_local_country(ip)
+        top_ips.append({
+            "ip": ip,
+            "country": country or None,
+            "attempts": int(bucket.get("doc_count") or 0),
+            "last_at": (bucket.get("last") or {}).get("value_as_string"),
         })
 
     # Check 9701 successes for this account over last 7 days from attacking IPs
@@ -781,7 +911,7 @@ async def account_detail(
                         ]
                     }
                 },
-            })
+            }, index=alerts_index_for_minutes(7 * 24 * 60))
             used_log_fallback = False
             for hit in (raw_9701.get("hits") or {}).get("hits") or []:
                 src = hit.get("_source") or {}
@@ -872,7 +1002,7 @@ async def events(
             "GeoLocation", "rule.id", "rule.level", "rule.description", "full_log",
         ],
         "query": query,
-    })
+    }, index=alerts_index_for_minutes(minutes))
 
     items = []
     for hit in (raw.get("hits") or {}).get("hits") or []:
@@ -916,7 +1046,9 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
     settings = get_settings()
     home_country = settings.mail_home_country
     home_code = settings.mail_home_country_code.upper()
-    bounds = window(days * 24 * 60)
+    window_minutes = days * 24 * 60
+    bounds = window(window_minutes)
+    target_index = alerts_index_for_minutes(window_minutes)
     diagnostics: list[str] = []
 
     # 1. Gather attacking IPs from 9705/9707 over the window (capped at 500 for safe terms filter)
@@ -930,7 +1062,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                 "aggs": {"last": {"max": {"field": "timestamp"}}},
             },
         },
-    })
+    }, index=target_index)
     att_aggs = raw_attackers.get("aggregations") or {}
     total_attacker_ips = int((att_aggs.get("ips_unicas") or {}).get("value") or 0)
     attacker_meta: dict[str, dict[str, Any]] = {}
@@ -962,7 +1094,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
             "with_srcip": {"filter": {"exists": {"field": "data.srcip"}}},
             "with_geo": {"filter": {"exists": {"field": "GeoLocation.country_name"}}},
         },
-    })
+    }, index=target_index)
     total_9701 = _total_hits(raw_probe)
     probe_aggs = raw_probe.get("aggregations") or {}
     with_srcip_9701 = int((probe_aggs.get("with_srcip") or {}).get("doc_count") or 0)
@@ -990,7 +1122,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                         ]
                     }
                 },
-            })
+            }, index=target_index)
             for hit in (raw_comp.get("hits") or {}).get("hits") or []:
                 src = hit.get("_source") or {}
                 data = src.get("data") or {}
@@ -1025,7 +1157,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                         ]
                     }
                 },
-            })
+            }, index=target_index)
             for hit in (raw_recent_9701.get("hits") or {}).get("hits") or []:
                 src = hit.get("_source") or {}
                 full_log = str(src.get("full_log") or "")
@@ -1056,53 +1188,60 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
     if total_9701 == 0:
         foreign_geo_source = "wazuh_geolocation"
     elif with_geo_9701 > 0:
-        foreign_geo_source = "wazuh_geolocation"
-        f_must_not: list[dict[str, Any]] = [{"term": {"GeoLocation.country_name": home_country}}]
-        if not include_local:
-            f_must_not.append({"terms": {"data.srcip": list(LOCAL_IPS)}})
-        raw_foreign = await _search_alerts({
-            "size": 50,
-            "track_total_hits": True,
-            "sort": [{"timestamp": "desc"}],
-            "_source": ["timestamp", "data.srcuser", "data.srcip", "GeoLocation", "full_log"],
-            "query": {
-                "bool": {
-                    "filter": [
-                        {"term": {"rule.id": SUCCESS_RULE}},
-                        {"range": {"timestamp": bounds}},
-                        {"exists": {"field": "GeoLocation.country_name"}},
-                    ],
-                    "must_not": f_must_not,
-                }
-            },
-            "aggs": {
-                "countries": {
-                    "terms": {"field": "GeoLocation.country_name", "size": 10},
-                    "aggs": {"accounts": {"cardinality": {"field": "data.srcuser"}}},
-                }
-            },
-        })
-        foreign_total = _total_hits(raw_foreign)
-        for bucket in ((raw_foreign.get("aggregations") or {}).get("countries") or {}).get("buckets") or []:
-            foreign_countries.append({
-                "country": str(bucket.get("key") or ""),
-                "logins": int(bucket.get("doc_count") or 0),
-                "accounts": int((bucket.get("accounts") or {}).get("value") or 0),
-            })
-        for hit in (raw_foreign.get("hits") or {}).get("hits") or []:
-            src = hit.get("_source") or {}
-            data = src.get("data") or {}
-            full_log = str(src.get("full_log") or "")
-            ip = str(data.get("srcip") or "") or extract_rip(full_log)
-            user = clean_srcuser(data.get("srcuser")) or extract_user_from_log(full_log)
-            foreign_logins.append({
-                "at": src.get("timestamp"),
-                "ip": ip or None,
-                "country": _country_from_source(src, ip) or None,
-                "account": user or "—",
-                "is_attacker_ip": ip in attacker_meta,
-                "full_log": full_log,
-            })
+        raw_foreign = None
+        for country_field in ("GeoLocation.country_name", "GeoLocation.country_name.keyword"):
+            try:
+                f_must_not: list[dict[str, Any]] = [{"term": {country_field: home_country}}]
+                if not include_local:
+                    f_must_not.append({"terms": {"data.srcip": list(LOCAL_IPS)}})
+                raw_foreign = await _search_alerts({
+                    "size": 50,
+                    "track_total_hits": True,
+                    "sort": [{"timestamp": "desc"}],
+                    "_source": ["timestamp", "data.srcuser", "data.srcip", "GeoLocation", "full_log"],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {"term": {"rule.id": SUCCESS_RULE}},
+                                {"range": {"timestamp": bounds}},
+                                {"exists": {"field": country_field}},
+                            ],
+                            "must_not": f_must_not,
+                        }
+                    },
+                    "aggs": {
+                        "countries": {
+                            "terms": {"field": country_field, "size": 10},
+                            "aggs": {"accounts": {"cardinality": {"field": "data.srcuser"}}},
+                        }
+                    },
+                }, index=target_index)
+                foreign_geo_source = "wazuh_geolocation"
+                break
+            except Exception as exc:
+                diagnostics.append(f"No se pudo consultar {country_field} en 9701: {str(exc)[:100]}")
+        if raw_foreign:
+            foreign_total = _total_hits(raw_foreign)
+            for bucket in ((raw_foreign.get("aggregations") or {}).get("countries") or {}).get("buckets") or []:
+                foreign_countries.append({
+                    "country": str(bucket.get("key") or ""),
+                    "logins": int(bucket.get("doc_count") or 0),
+                    "accounts": int((bucket.get("accounts") or {}).get("value") or 0),
+                })
+            for hit in (raw_foreign.get("hits") or {}).get("hits") or []:
+                src = hit.get("_source") or {}
+                data = src.get("data") or {}
+                full_log = str(src.get("full_log") or "")
+                ip = str(data.get("srcip") or "") or extract_rip(full_log)
+                user = clean_srcuser(data.get("srcuser")) or extract_user_from_log(full_log)
+                foreign_logins.append({
+                    "at": src.get("timestamp"),
+                    "ip": ip or None,
+                    "country": _country_from_source(src, ip) or None,
+                    "account": user or "—",
+                    "is_attacker_ip": ip in attacker_meta,
+                    "full_log": full_log,
+                })
     elif _geoip_db_loaded():
         foreign_geo_source = "netshield_geoip"
         diagnostics.append(
@@ -1120,7 +1259,7 @@ async def _compromises_uncached(days: int, include_local: bool) -> dict[str, Any
                     ]
                 }
             },
-        })
+        }, index=target_index)
         by_country: dict[str, dict[str, Any]] = {}
         for hit in (raw_recent_9701.get("hits") or {}).get("hits") or []:
             src = hit.get("_source") or {}
@@ -1244,12 +1383,11 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
             "top_ips": {
                 "terms": {"field": "data.srcip", "size": 20},
                 "aggs": {
-                    "pais": {"terms": {"field": "GeoLocation.country_name", "size": 1}},
                     "last": {"max": {"field": "timestamp"}},
                 },
             },
         },
-    })
+    }, index=alerts_index_for_minutes(minutes))
 
     aggs = raw.get("aggregations") or {}
     total = _total_hits(raw)
@@ -1269,13 +1407,34 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
             "last_at": (bucket.get("last") or {}).get("value_as_string"),
         })
 
+    recent = []
+    recent_countries: dict[str, str] = {}
+    for hit in (raw.get("hits") or {}).get("hits") or []:
+        src = hit.get("_source") or {}
+        data = src.get("data") or {}
+        rule = src.get("rule") or {}
+        ip = str(data.get("srcip") or "")
+        country = _country_from_source(src, ip)
+        if ip and country and ip not in recent_countries:
+            recent_countries[ip] = country
+        recent.append({
+            "at": src.get("timestamp"),
+            "ip": ip or None,
+            "country": country or None,
+            "user": clean_srcuser(data.get("srcuser")) or None,
+            "rule_id": str(rule.get("id") or ""),
+            "rule_level": int(rule.get("level") or 0),
+            "rule_description": str(rule.get("description") or ""),
+            "location": src.get("location"),
+            "full_log": str(src.get("full_log") or ""),
+        })
+
     top_ips = []
     for bucket in (aggs.get("top_ips") or {}).get("buckets") or []:
         ip = str(bucket.get("key") or "")
         if not ip:
             continue
-        cb = (bucket.get("pais") or {}).get("buckets") or []
-        country = str(cb[0].get("key") or "") if cb else ""
+        country = recent_countries.get(ip, "")
         if not country:
             _, country = _lookup_local_country(ip)
         top_ips.append({
@@ -1289,24 +1448,6 @@ async def _smtp_postfix_uncached(minutes: int) -> dict[str, Any]:
         {"at": b.get("key_as_string") or "", "count": int(b.get("doc_count") or 0)}
         for b in (aggs.get("timeline") or {}).get("buckets") or []
     ]
-
-    recent = []
-    for hit in (raw.get("hits") or {}).get("hits") or []:
-        src = hit.get("_source") or {}
-        data = src.get("data") or {}
-        rule = src.get("rule") or {}
-        ip = str(data.get("srcip") or "")
-        recent.append({
-            "at": src.get("timestamp"),
-            "ip": ip or None,
-            "country": _country_from_source(src, ip) or None,
-            "user": clean_srcuser(data.get("srcuser")) or None,
-            "rule_id": str(rule.get("id") or ""),
-            "rule_level": int(rule.get("level") or 0),
-            "rule_description": str(rule.get("description") or ""),
-            "location": src.get("location"),
-            "full_log": str(src.get("full_log") or ""),
-        })
 
     return {
         "minutes": minutes,
@@ -1334,13 +1475,14 @@ async def _coverage_uncached(minutes: int) -> dict[str, Any]:
     loc_filter = _location_filter()
     bounds = window(minutes)
 
-    # 1. Ingestion liveness over last 7 days (includes 9706 heartbeat & 9703 startups)
+    # 1. Ingestion liveness over last 24h/7d (prefer 24h for low-RAM nodes, still covers active rotated files)
+    liveness_minutes = max(minutes, 24 * 60)
     raw_sources = await _search_alerts({
         "size": 0,
         "query": {
             "bool": {
                 "filter": [
-                    {"range": {"timestamp": window(7 * 24 * 60)}},
+                    {"range": {"timestamp": window(liveness_minutes)}},
                     loc_filter,
                 ]
             }
@@ -1367,7 +1509,7 @@ async def _coverage_uncached(minutes: int) -> dict[str, Any]:
                 },
             }
         },
-    })
+    }, index=alerts_index_for_minutes(liveness_minutes))
 
     sources = []
     for bucket in (((raw_sources.get("aggregations") or {}).get("sources") or {}).get("buckets") or []):
@@ -1411,7 +1553,7 @@ async def _coverage_uncached(minutes: int) -> dict[str, Any]:
                 },
             }
         },
-    })
+    }, index=alerts_index_for_minutes(minutes))
 
     by_id: dict[str, dict[str, Any]] = {}
     for bucket in (((raw_rules.get("aggregations") or {}).get("all_rules") or {}).get("buckets") or []):

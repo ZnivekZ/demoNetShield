@@ -29,6 +29,9 @@ dist/
 build/
 .eslintcache
 
+# Maqueta local de diseño de NetShield
+/design-preview/
+
 # Python
 __pycache__/
 *.py[cod]

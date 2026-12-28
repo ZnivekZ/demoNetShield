@@ -32,6 +32,8 @@ class FibotTurn(Base):
     request_id: Mapped[str] = mapped_column(String(64))
     created: Mapped[str] = mapped_column(default=now_iso)
     agents: Mapped[list] = mapped_column(JSON)
+    investigation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    scope_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     prompt: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(default="running")
     answer: Mapped[str] = mapped_column(Text, default="")
@@ -99,3 +101,19 @@ class FibotMemory(Base):
     ip_refs: Mapped[list] = mapped_column(JSON, default=list)
     facts: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(20))
+
+
+class FibotInventory(Base):
+    """Last complete server inventory. Never replaced with an empty or failed response."""
+    __tablename__ = "fibot_inventory"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fetched: Mapped[str] = mapped_column(String(40))
+    records: Mapped[list] = mapped_column(JSON)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class FibotPreference(Base):
+    __tablename__ = "fibot_preferences"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    detail: Mapped[str] = mapped_column(String(16), default="normal")
+    suggestions: Mapped[bool] = mapped_column(Boolean, default=True)

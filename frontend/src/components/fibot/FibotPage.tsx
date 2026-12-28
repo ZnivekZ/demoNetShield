@@ -11,11 +11,29 @@ import { FibotAnswer, DocumentResults, type DocumentSource } from './FibotSource
 import { requestId } from './requestId';
 
 type Agent = {id: string; name: string};
+type Mode = 'auto' | 'all' | 'manual';
+const modeLabels = {auto: 'Automático', all: 'Todos', manual: 'Manual'};
+type Preferences = {detail: 'normal' | 'brief' | 'technical'; suggestions: boolean};
+type ScopeConfig = {enabled: boolean; allowed: string[] | null; stale: boolean; agents: Agent[]; version: string | null; preferences: Preferences};
+type Decision = {mode?: Mode; view?: boolean; manual?: string[]; version?: string | null; reason: string;
+  expected: string[]; names: Record<string, string>; sources: string[]; warnings: string[]; pending: string[];
+  consulted?: string[]; observed?: string[]; failed?: string[]; skipped?: string[]; excluded?: string[];
+  window?: {start: string; end: string}; clarify?: string};
 type Entry = {id: number; title: string};
 type Attachment = {id: number; filename: string; mime: string; extracted_text?: string};
 type Row = Record<string, unknown>;
-type Result = {notice?: string | null; source: string; resource?: string; group?: string; ip?: string; total_documents?: number; next_page?: number | null; truncated?: boolean; rows: Row[]; access_summary?: Row[]; access_summary_complete?: boolean; access_summary_truncated?: boolean; access_summary_page?: number; access_summary_next_page?: number | null; evidence?: Row[]; query?: Row; query_id?: string; window?: Record<string, {gte: string; lt: string}>; affected_agents?: number; other_documents?: number; scope?: string; sources?: {name: string; status: string; total_documents: number | null; shown: number; note: string; coverage: Row}[]};
-type Turn = {id: number; request_id: string; created: string; prompt: string; agents: string[]; status: string; answer: string; results: Result[]; attachments?: Attachment[]; rating: Rating | null; rating_reason?: string | null; rating_comment?: string};
+type Provenance = {
+  query_origin?: number; queried_at: string; freshness: 'interval' | 'snapshot' | 'mixed'; agents: string[]; status: string;
+  retrieved_rows: number; model_rows: number; truncated: boolean; filters: Row; seconds?: number;
+  difference?: number; error?: string; index_requests: number;
+};
+type Result = {hosts?: Row[]; links?: Row[]; common?: Row[]; changes?: Row[]; provenance?: Provenance; agent_counts?: Record<string, number | null>; agent_samples?: Record<string, Row>; notice?: string | null; source: string; resource?: string; group?: string; ip?: string; total_documents?: number; next_page?: number | null; truncated?: boolean; rows: Row[]; access_summary?: Row[]; access_summary_complete?: boolean; access_summary_truncated?: boolean; access_summary_page?: number; access_summary_next_page?: number | null; evidence?: Row[]; query?: Row; query_id?: string; window?: Record<string, {gte: string; lt: string}>; affected_agents?: number; other_documents?: number; scope?: string; sources?: {name: string; status: string; total_documents: number | null; shown: number; note: string; coverage: Row}[]};
+type ResearchTask = {label: string; status: string; round: number; reason: string; issue?: string;
+  procedure?: boolean; refreshed?: boolean; reused?: boolean; queried_at?: string};
+type Investigation = {resume_of?: number; tasks?: Record<string, ResearchTask>; hypotheses?: string[];
+  antecedent?: {turn: number; created: string; window: {start: string; end: string};
+    totals: {agents?: number; web?: number; router?: number}}; reviewed?: number; findings?: string[]};
+type Turn = {investigation?: Investigation; scope_info?: Decision; id: number; request_id: string; created: string; prompt: string; agents: string[]; status: string; answer: string; results: Result[]; attachments?: Attachment[]; rating: Rating | null; rating_reason?: string | null; rating_comment?: string};
 type Step = {at: string; label: string; data: Row};
 type ModelQuota = {model: string; used_24h_local?: number; limit_24h_configured?: number; remaining_24h_estimated?: number; provider?: {at: string; limit_tokens?: number; remaining_tokens?: number; reset_tokens?: string; limit_requests?: number; remaining_requests?: number; reset_requests?: string}};
 type CloudflareModelUsage = {budgeted_neurons: number; calculated_neurons: number};
@@ -26,7 +44,8 @@ const base = '/fibot';
 const get = async <T,>(url: string): Promise<T> => (await api.get<T>(url)).data;
 const show = (v: unknown) => typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? '—');
 const sourceStatus: Record<string, string> = {observed: 'Con registros', no_matches: 'Sin coincidencias', partial: 'Cobertura parcial', not_checked: 'No comprobada', not_applicable: 'No aplica', error: 'Error de consulta'};
-const localTime = (iso: string) => new Date(iso).toLocaleString('es-AR', {timeZone:'America/Argentina/Buenos_Aires'});
+const localTime = (iso?: string | null) => !iso || Number.isNaN(Date.parse(iso)) ? 'Fecha no disponible' :
+  new Date(iso).toLocaleString('es-AR', {timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'}) + ' ART';
 const chartLabel = (value: unknown, group?: string) => {
   if ((group === 'hour' || group === 'day') && typeof value === 'string' && !Number.isNaN(Date.parse(value))) {
     return group === 'hour'
@@ -188,8 +207,9 @@ function QueryDrawer({chat, turn, target, close}: {chat: number; turn: Turn; tar
   const [tab, setTab] = useState<'request' | 'response' | 'activity'>(target ? 'request' : 'activity');
   const [copied, setCopied] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
-  const trace = useQuery({queryKey: ['fibot-trace', chat, turn.id, turn.status],
-    queryFn: () => get<Step[]>(base + '/chats/' + chat + '/turns/' + turn.id + '/trace'),
+  const traceId = (target && turn.results[target.resultIndex]?.provenance?.query_origin) || turn.id;
+  const trace = useQuery({queryKey: ['fibot-trace', chat, traceId, turn.status],
+    queryFn: () => get<Step[]>(base + '/chats/' + chat + '/turns/' + traceId + '/trace'),
     refetchInterval: turn.status === 'running' ? 1000 : false});
   useEffect(() => {
     panel.current?.focus();
@@ -250,6 +270,89 @@ function QueryDrawer({chat, turn, target, close}: {chat: number; turn: Turn; tar
     </div></div>;
 }
 
+function AgentCounts({counts}: {counts: Record<string, number | null>}) {
+  return <Table rows={Object.entries(counts).map(([agente, total]) => ({
+    agente, coincidencias: total ?? 'Sin desglose verificable',
+  }))}/>;
+}
+
+function ProvenanceDetail({result}: {result: Result}) {
+  const info = result.provenance;
+  if (!info) return null;
+  const freshness = {snapshot: 'Lectura puntual', interval: 'Intervalo histórico', mixed: 'Histórico y estado actual'};
+  return <details className="fb-provenance">
+    <summary>Procedencia y alcance · {sourceStatus[info.status] ?? info.status} · {info.retrieved_rows} filas recuperadas · {info.model_rows} enviadas al modelo</summary>
+    <p>{freshness[info.freshness]} · Consulta del {localTime(info.queried_at)}
+      {info.seconds != null && ' · ' + (info.seconds / 60).toLocaleString('es-AR') + ' min'}
+      {info.index_requests > 0 && ' · ' + info.index_requests + ' solicitudes al Indexer'}</p>
+    {!!info.agents.length && <p>Agentes del alcance · {info.agents.join(', ')}</p>}
+    {info.truncated && <p>La tabla contiene una muestra. El total se calcula antes de limitar las filas.</p>}
+    {info.difference != null && <p>Diferencia entre los dos grupos mostrados · {info.difference.toLocaleString('es-AR')}</p>}
+    {info.error && <p>{info.error}</p>}
+    {result.agent_counts && <><p>Coincidencias por agente con los filtros originales. Un cero no garantiza cobertura de ingesta.</p>
+      <AgentCounts counts={result.agent_counts}/></>}
+    {result.agent_samples && Object.keys(result.agent_samples).length > 0 &&
+      <><p>Ejemplo conservado de cada agente con evidencia</p><Table rows={Object.values(result.agent_samples)}/></>}
+    <details><summary>Parámetros de la consulta</summary><pre className="fb-code">{JSON.stringify(info.filters, null, 2)}</pre></details>
+  </details>;
+}
+
+function ResearchProgress({plan, running}: {plan: Investigation; running: boolean}) {
+  const tasks = Object.values(plan.tasks ?? {});
+  const complete = tasks.filter(t => t.status === 'verified').length;
+  return <details className="fb-research" open={running || complete < tasks.length}>
+    <summary>Plan de investigación · {complete} de {tasks.length} comprobaciones verificadas</summary>
+    {plan.resume_of && <p>Continuación del turno {plan.resume_of} para el intervalo original.</p>}
+    {plan.antecedent && <p>Antecedente del turno {plan.antecedent.turn} · {localTime(plan.antecedent.window.start)} a {localTime(plan.antecedent.window.end)}
+      {plan.antecedent.totals.agents != null && <> · {plan.antecedent.totals.agents} alertas</>}
+      {plan.antecedent.totals.web != null && <> · {plan.antecedent.totals.web} accesos HTTP</>}
+      {plan.antecedent.totals.router != null && <> · {plan.antecedent.totals.router} registros de MikroTik</>}
+    </p>}
+    {plan.reviewed && <p>Procedimiento reevaluado · turno {plan.reviewed}</p>}
+    {!!plan.hypotheses?.length && <p>Hipótesis a contrastar · {plan.hypotheses.join(' · ')}</p>}
+    <ol>{tasks.map(t => <li key={t.label}>
+      <strong>{t.label}</strong> · {t.status === 'verified' ? 'Verificado' : 'Pendiente'}
+      {t.reused ? ' · evidencia recuperada' : t.refreshed ? ' · lectura actualizada' : ''}
+      {t.queried_at && <small>Consulta del {localTime(t.queried_at)}</small>}
+      <small>Ronda {t.round} · {t.reason}{t.procedure ? ' · procedimiento revisado' : ''}</small>
+      {t.issue && <small>{t.issue}</small>}
+    </li>)}</ol>
+    {!!plan.findings?.length && <ul>{plan.findings.map(f => <li key={f}>{f}</li>)}</ul>}
+  </details>;
+}
+
+function SecurityEvidence({result}: {result: Result}) {
+  const [field, setField] = useState('agente');
+  const groups = new Map<string, number[]>();
+  for (const row of result.rows) {
+    const value = row[field];
+    if (value == null || value === '') continue;
+    const key = String(value);
+    const list = groups.get(key) ?? [];
+    list.push(Number(row.fila));
+    groups.set(key, list);
+  }
+  const sections: [string, Row[] | undefined][] = [
+    ['Totales y muestras por agente', result.hosts],
+    ['Reglas y tres períodos anteriores, del más reciente al más antiguo', result.changes],
+    ['Usuarios e IP de origen en común', result.common],
+    ['Vínculos y contradicciones por fila', result.links],
+  ];
+  return <div className="fb-security">
+    {sections.map(([label, rows]) => rows?.length ? <details key={label} open={rows.length <= 6}>
+      <summary>{label} · {rows.length}</summary><Table rows={rows}/>
+    </details> : null)}
+    {!!result.rows.length && <details>
+      <summary>Agrupar filas de la muestra</summary>
+      <label>Agrupar por <select value={field} onChange={e => setField(e.target.value)}>
+        {['agente', 'regla', 'usuario', 'IP', 'fuente'].map(k => <option key={k}>{k}</option>)}
+      </select></label>
+      <Table rows={Array.from(groups, ([key, ids]) => ({[field]: key, cantidad: ids.length, filas: ids.join(', ')}))}/>
+    </details>}
+    <strong>Cronología · horarios en UTC</strong>
+  </div>;
+}
+
 function Output({r, path, save, openQuery}: {r: Result; path: string; save: () => Promise<void>; openQuery: () => void}) {
   const [msg, setMsg] = useState('');
   const [detail, setDetail] = useState<string | null>(null);
@@ -261,10 +364,12 @@ function Output({r, path, save, openQuery}: {r: Result; path: string; save: () =
   const chart = r.group && r.group !== 'documents' && r.rows.length > 0;
   const points = chart ? r.rows.map(row => ({label: chartLabel(row[r.group!], r.group), cantidad: Number(row.cantidad) || 0})) : [];
   const interval = Object.values(r.window ?? {})[0];
+  const countLabel = r.sources?.length ? 'Resultados por fuente' : r.provenance?.status === 'not_checked' ?
+    'Sin verificar' : (r.total_documents ?? r.rows.length).toLocaleString('es-AR') + ' coincidencias';
   const source = r.source === 'alerts' ? 'Wazuh Alerts' : r.source === 'archives' ? 'Wazuh Archives' : r.source === 'cves' ? 'Wazuh Vulnerabilities' : r.source === 'packages' ? 'Wazuh Inventory' : r.source;
-  const title = r.resource === 'mikrotik_incident' ? 'Línea temporal, cambios WAN/DNS y estado actual' : r.group === 'rule' ? 'Alertas por regla' : r.group === 'day' ? 'Actividad por día' : r.group === 'hour' ? 'Actividad por hora' : r.group === 'documents' ? 'Documentos encontrados' : `Resultados por ${r.group ?? 'fuente'}`;
+  const title = r.resource === 'service_diagnostic' ? 'Evidencia del servicio' : r.resource === 'security_timeline' ? 'Eventos y coincidencias' : r.resource === 'mikrotik_incident' ? 'Línea temporal, cambios WAN/DNS y estado actual' : r.group === 'rule' ? 'Alertas por regla' : r.group === 'day' ? 'Actividad por día' : r.group === 'hour' ? 'Actividad por hora' : r.group === 'documents' ? 'Documentos encontrados' : `Resultados por ${r.group ?? 'fuente'}`;
   return <section className="fb-result">
-    <div className={`fb-result-source${r.ip ? ' fb-result-source-ip' : ''}`}><span className="fb-source-icon"><Search size={13}/></span><b>{source}</b>{r.ip && <span>· {r.ip}</span>}<span className="fb-source-separator">·</span><span>{r.total_documents?.toLocaleString() ?? r.rows.length} coincidencias</span>
+    <div className={`fb-result-source${r.ip ? ' fb-result-source-ip' : ''}`}><span className="fb-source-icon"><Search size={13}/></span><b>{source}</b>{r.ip && <span>· {r.ip}</span>}<span className="fb-source-separator">·</span><span>{countLabel}</span>
       {r.query && <button className="fb-query-link" onClick={openQuery}>Ver consulta <ChevronLeft size={13}/></button>}</div>
     <div className="fb-result-body"><div className="fb-result-top"><div><small>VISUALIZACIÓN DE DATOS</small><h3>{title}</h3></div>
       {chart && <div className="fb-segmented" role="tablist" aria-label="Formato del resultado">
@@ -272,8 +377,9 @@ function Output({r, path, save, openQuery}: {r: Result; path: string; save: () =
         <button role="tab" aria-selected={tab === 'table'} onClick={() => setTab('table')}><Table2 size={14}/> Tabla</button>
         <button role="tab" aria-selected={tab === 'json'} onClick={() => setTab('json')}><Code2 size={14}/> JSON</button></div>}</div>
     {!!r.sources?.length && <div className="fb-source-matrix" aria-label="Cobertura por fuente">
-      {r.sources.map(source => <details key={source.name}><summary><strong>{source.name}</strong><span>{sourceStatus[source.status] ?? source.status}</span><small>{source.total_documents == null ? 'Sin conteo' : `${source.total_documents.toLocaleString()} ${source.name.startsWith('MikroTik · muestras ') ? 'muestras' : 'coincidencias'}`}</small></summary>
-        <p>{source.note}</p>{typeof source.coverage.fetched_at === 'string' && <small>Consultado: {localTime(source.coverage.fetched_at)}</small>}
+      {r.sources.map(source => <details key={source.name}><summary><strong>{source.name}</strong><span>{sourceStatus[source.status] ?? source.status}</span><small>{source.total_documents == null || ['error', 'not_checked', 'not_applicable'].includes(source.status) ? 'Sin conteo' : `${source.total_documents.toLocaleString()} ${source.name.startsWith('MikroTik · muestras ') ? 'muestras' : 'coincidencias'}`}</small></summary>
+        <p>{source.note}</p>
+        {source.coverage.agent_counts != null && <AgentCounts counts={source.coverage.agent_counts as Record<string, number | null>}/>}{typeof source.coverage.fetched_at === 'string' && <small>Consultado: {localTime(source.coverage.fetched_at)}</small>}
         {typeof source.coverage.first_sample_at === 'string' && <small>Primera muestra: {localTime(source.coverage.first_sample_at)}</small>}
         {typeof source.coverage.last_sample_at === 'string' && <small>Última muestra: {localTime(source.coverage.last_sample_at)}</small>}
         {typeof source.coverage.gaps_in_window === 'number' && <small>Intervalos prolongados: {source.coverage.gaps_in_window}</small>}
@@ -297,11 +403,16 @@ function Output({r, path, save, openQuery}: {r: Result; path: string; save: () =
       <Bar dataKey="cantidad" barSize={22} radius={[0,4,4,0]}>{points.slice(0,10).map((_, i) => <Cell key={i} fill={i === 0 ? '#d5a34c' : '#6c759a'}/>)}
         <LabelList dataKey="cantidad" position="right" fill="var(--color-surface-300)" fontSize={11}/></Bar>
     </BarChart>}</ResponsiveContainer></div>}
+    {r.resource === 'service_diagnostic' && !!r.links?.length && <details className="fb-research" open={r.links.length <= 5}>
+      <summary>Relaciones entre filas de la muestra · {r.links.length}</summary>
+      <Table rows={r.links}/>
+    </details>}
+    {r.resource === 'security_timeline' && <SecurityEvidence result={r}/>}
     {(!chart || tab === 'table') && <Table rows={r.rows} inspect={chart ? inspect : undefined}/>}
     {!!r.access_summary?.length && <details open><summary>Accesos HTTP por destino y ruta · página {r.access_summary_page ?? 1} · {r.access_summary.length} grupos{r.access_summary_complete === false ? ' · cobertura parcial' : r.access_summary_truncated ? ' · tabla paginada' : ''}{r.access_summary_next_page ? ` · continúa en página ${r.access_summary_next_page}` : ''}</summary><Table rows={r.access_summary}/></details>}
     {chart && tab === 'json' && <pre className="fb-code">{JSON.stringify(r.rows, null, 2)}</pre>}
     </div>
-    <footer className="fb-result-footer"><span>{r.rows.length} filas · {r.total_documents?.toLocaleString() ?? '—'} coincidencias</span>
+    <footer className="fb-result-footer"><span>{r.rows.length} filas · {countLabel}</span>
     {interval && <small>Desde {localTime(interval.gte)} hasta {localTime(interval.lt)} · Buenos Aires</small>}
     {(r.scope || r.source === 'cves' || r.source === 'packages') &&
       <small>{r.scope ?? 'Inventario actual de los agentes consultados, sin intervalo temporal.'}</small>}
@@ -309,8 +420,9 @@ function Output({r, path, save, openQuery}: {r: Result; path: string; save: () =
     {r.truncated && !r.next_page && <small>Las filas mostradas están limitadas; el total de documentos se informa aparte.</small>}
     {r.affected_agents != null && <small>Agentes con hallazgos · {r.affected_agents}</small>}
     {r.other_documents != null && r.other_documents > 0 && <small>Documentos en otros grupos · {r.other_documents}</small>}
-    {r.query && <button onClick={()=>setDetail(detail === 'coverage' ? null : 'coverage')}>Cobertura por agente</button>}
+    {r.query && <button onClick={()=>setDetail(detail === 'coverage' ? null : 'coverage')}>Volver a consultar cobertura por agente</button>}
     {r.query && <button onClick={() => save().then(() => setMsg('Vista guardada')).catch(e => setMsg(err(e)))}>Guardar vista</button>} <small>{msg}</small></footer>
+    <ProvenanceDetail result={r}/>
     {detail && <section><b>{detail === 'coverage' ? 'Datos observados en la fuente y el período' : 'Eventos actuales de la fila · hasta 10'}</b>
       <button onClick={()=>setDetail(null)}>Cerrar</button>
       {drill.isFetching ? <p>Consultando Wazuh…</p> : drill.isError ? <p role="alert">{err(drill.error)}</p> : <Table rows={drill.data ?? []}/>}</section>}
@@ -318,9 +430,29 @@ function Output({r, path, save, openQuery}: {r: Result; path: string; save: () =
   </section>;
 }
 
+function ScopeDetail({info}: {info: Decision}) {
+  const label = (id: string) => info.names[id] ? info.names[id] + ' (' + id + ')' : id;
+  const groups: [string, string[] | undefined][] = [
+    ['Previstos', info.expected], ['Consultados', info.consulted], ['Con registros verificados', info.observed],
+    ['Con errores', info.failed], ['Sin consultar', info.skipped], ['Fuera del alcance', info.excluded],
+  ];
+  return <details className="fb-scope-info">
+    <summary>{info.mode ? modeLabels[info.mode] + ' · ' : ''}{info.reason}</summary>
+    {info.window && <p>{localTime(info.window.start)} → {localTime(info.window.end)} · fin excluido</p>}
+    {info.sources?.length > 0 && <p>Fuentes previstas · {info.sources.join(', ')}</p>}
+    {groups.map(([name, ids]) => ids && ids.length > 0 && <p key={name}>{name} · {ids.map(label).join(', ')}</p>)}
+    {info.warnings?.map(w => <p key={w}>{w}</p>)}
+    {info.pending?.length > 0 && <p>Pendiente · {info.pending.join(', ')}</p>}
+    {!info.view && <small>Inventario · {localTime(info.version)}</small>}
+  </details>;
+}
+
 type ReviewTarget = {turn: number};
 function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {chat: number | null; selectChat: (id: number | null) => void; review: ReviewTarget | null; toggleHistory: () => void; historyOpen: boolean}) {
   const qc = useQueryClient();
+  const [requestedMode, setMode] = useState<Mode | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [scope, setScope] = useState<string[] | null>(null);
   const [prompt, setPrompt] = useState('');
   const [imageFiles, setImageFiles] = useState<File[]>([]);
@@ -357,7 +489,26 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     setPendingId(null);
   };
   const tooLong = prompt.length > 12000;
-  const agents = useQuery({queryKey: ['fibot-agents'], queryFn: async () => (await get<{data: Agent[]}>('/wazuh/agents')).data});
+  const config = useQuery({queryKey: ['fibot-scope'], queryFn: () => get<ScopeConfig>(base + '/scope')});
+  const automatic = config.data?.enabled === true;
+  const changePreferences = async (changes: Partial<Preferences>) => {
+    if (!config.data) return;
+    setSaving(true);
+    try {
+      const preferences = {...config.data.preferences, ...changes};
+      await api.put(base + '/preferences', preferences);
+      qc.setQueryData(['fibot-scope'], {...config.data, preferences});
+    } catch {setIssue('No se pudieron guardar las preferencias.');} finally {setSaving(false);}
+  };
+  const refreshAgents = async () => {
+    setRefreshing(true);
+    try {
+      const updated = (await api.post<ScopeConfig>(base + '/scope/refresh')).data;
+      qc.setQueryData(['fibot-scope'], updated);
+      setIssue('');
+    } catch (error) {setIssue(err(error));} finally {setRefreshing(false);}
+  };
+  const agents = useQuery({queryKey: ['fibot-agents'], enabled: config.data?.enabled === false, queryFn: async () => (await get<{data: Agent[]}>('/wazuh/agents')).data});
   const quota = useQuery({queryKey: ['fibot-quota'], queryFn: () => get<Quota>(base + '/quota'), refetchInterval: 30000});
   const turns = useQuery({queryKey: ['fibot-turns',chat], queryFn: () => get<Turn[]>(base + '/chats/' + chat),
     enabled: chat !== null, refetchInterval: q => q.state.data?.some(t => t.status === 'running') ? 1100 : false});
@@ -367,11 +518,15 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     if (review && canFocusTurn) document.getElementById('fb-turn-' + review.turn)?.focus();
   }, [review, canFocusTurn]);
   const last = list.at(-1);
-  const options = agents.data ?? [];
-  const selected = scope ?? last?.agents ?? [];
+  const options = automatic ? (config.data?.agents ?? []) : (agents.data ?? []).filter(a => !config.data?.allowed || config.data.allowed.includes(a.id));
+  const previous = list.findLast(t => t.scope_info?.mode)?.scope_info;
+  const mode: Mode = automatic ? requestedMode ?? previous?.mode ?? 'auto' : 'manual';
+  const selected = mode === 'manual' ? scope ?? (automatic ? previous?.manual : last?.agents) ?? [] : [];
+  const choose = (ids: string[]) => {setScope(ids); setPendingId(null);};
+  const scopeBody = {agents:selected, mode:automatic ? mode : undefined};
   const active = last?.status === 'running';
   const isWorking = busy || active;
-  const canSend = !isWorking && !dictating && !tooLong && (!!prompt.trim() || !!imageFiles.length) && quota.data?.configured !== false;
+  const canSend = !!config.data && !turns.isLoading && !saving && !(automatic && mode === 'manual' && !selected.length) && !isWorking && !dictating && !tooLong && (!!prompt.trim() || !!imageFiles.length) && quota.data?.configured !== false;
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -394,11 +549,25 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     if (isWorking || dictating) setMenuOpen(false);
   }, [isWorking, dictating]);
   const context = useQuery({
-    queryKey: ['fibot-context', chat, selected, last?.id, last?.status],
+    queryKey: ['fibot-context', chat, mode, selected, last?.id, last?.status],
     enabled: !!chat && !active,
     queryFn: async () => (await api.post<{included: number; trimmed: boolean; estimate: number}>(
-      base + '/chats/' + chat + '/context', {agents:selected})).data,
+      base + '/chats/' + chat + '/context', scopeBody)).data,
   });
+  const resumeId = useRef<{turn: number; id: string} | null>(null);
+  const resume = async (turn: Turn) => {
+    if (isWorking || !chat) return;
+    setBusy(true); setIssue('');
+    if (resumeId.current?.turn !== turn.id) resumeId.current = {turn: turn.id, id: requestId()};
+    try {
+      await api.post(base + '/chats/' + chat + '/turns/' + turn.id + '/resume',
+        {agents: selected, mode, request_id: resumeId.current.id});
+      await qc.invalidateQueries({queryKey: ['fibot-turns', chat]});
+      resumeId.current = null;
+    } catch (e) {
+      setIssue(err(e));
+    } finally {setBusy(false);}
+  };
   const submit = async () => {
     if (!canSend) return;
     setBusy(true); setIssue(''); setMenuOpen(false);
@@ -414,13 +583,14 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
         form.append('request_id', id);
         form.append('prompt', question);
         form.append('agents_json', JSON.stringify(selected));
+        if (automatic) form.append('mode', mode);
         imageFiles.forEach(file => form.append('images', file));
         await api.post(base + '/chats/' + dest + '/turns-with-images', form, {
           headers: {'Content-Type': undefined},
           signal: controller.signal,
         });
       } else {
-        await api.post(base + '/chats/' + dest + '/turns', {prompt: question, agents: selected, request_id: id}, {signal: controller.signal});
+        await api.post(base + '/chats/' + dest + '/turns', {prompt: question, ...scopeBody, request_id: id}, {signal: controller.signal});
       }
       await Promise.all([qc.invalidateQueries({queryKey:['fibot-chats']}), qc.invalidateQueries({queryKey:['fibot-turns',dest]})]);
       selectChat(dest); setPrompt(''); setImageFiles([]); setPendingId(null);
@@ -494,8 +664,10 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     {apiOpen && <ApiUsagePanel quota={quota.data}/>}</header>
     <div className="fb-messages">
       {agents.isError && <p role="status">Inventario de agentes de Wazuh inaccesible.</p>}{turns.isError && <p role="alert">{err(turns.error)}</p>}
-      {!list.length && !turns.isLoading && <p>Preguntá sobre documentación o conceptos generales. Seleccioná agentes cuando necesites datos de tus equipos.</p>}
-      {list.map(t => <article key={t.id} id={'fb-turn-' + t.id} tabIndex={-1}><div className="fb-question"><small>{t.agents.length ? 'Agentes ' + t.agents.join(', ') : 'Sin alcance operativo'} · {new Date(t.created).toLocaleString('es-AR')}</small><strong>{t.prompt}</strong>{!!t.attachments?.length && <div className="flex flex-wrap gap-2 mt-2">{t.attachments.map(attachment => <SavedImage key={attachment.id} chat={chat!} attachment={attachment}/>)}</div>}</div>
+      {!list.length && !turns.isLoading && <p>{automatic ? 'Preguntá por la actividad general o nombrá un equipo para acotar la consulta.' : 'Preguntá sobre documentación o seleccioná agentes para consultar equipos.'}</p>}
+      {list.map(t => <article key={t.id} id={'fb-turn-' + t.id} tabIndex={-1}><div className="fb-question"><small>{t.agents.length ? 'Agentes ' + t.agents.join(', ') : 'Sin alcance operativo'} · {localTime(t.created)}</small><strong>{t.prompt}</strong>{!!t.attachments?.length && <div className="flex flex-wrap gap-2 mt-2">{t.attachments.map(attachment => <SavedImage key={attachment.id} chat={chat!} attachment={attachment}/>)}</div>}</div>
+        {t.scope_info && <ScopeDetail info={t.scope_info}/>}
+        {t.investigation && <ResearchProgress plan={t.investigation} running={t.status === 'running'}/>}
         {t.status === 'partial' && <small className="fb-turn-badge">Resultado parcial</small>}
         {t.status === 'failed' && <small className="fb-turn-badge">Consulta interrumpida</small>}
         {t.status === 'cancelled' && <small className="fb-turn-badge fb-turn-badge-cancelled">Consulta cancelada</small>}
@@ -507,17 +679,49 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
           await api.post(base + '/chats/' + chat + '/turns/' + t.id + '/views/' + i);
           await qc.invalidateQueries({queryKey:['fibot-views']});
         }}/>)}
-        <div className="fb-response-actions"><button onClick={() => setDrawer({turn:t,target:null})}><History size={14}/> Ver actividad</button>
+        {t.investigation && ['partial','cancelled','failed'].includes(t.status) &&
+          <button className="fb-resume" type="button" disabled={isWorking || dictating || !config.data}
+            onClick={() => void resume(t)}>Retomar investigación en el intervalo original</button>}
+        <div className="fb-response-actions">
+          {t.status !== 'running' && !isWorking && <button type="button" disabled={!!prompt}
+            onClick={() => {setPrompt(t.prompt);setPendingId(null);setIssue(t.attachments?.length ? 'Volvé a adjuntar las imágenes para reenviarlas.' : '');}}>
+            {t.status === 'failed' ? 'Reintentar pregunta' : 'Corregir pregunta o alcance'}</button>}
+          <button onClick={() => setDrawer({turn:t,target:null})}><History size={14}/> Ver actividad</button>
           {t.status !== 'running' && t.status !== 'cancelled' && <RatingButtons chat={chat!} turn={t.id} rating={t.rating} reason={t.rating_reason} comment={t.rating_comment}/>}
         </div></article>)}</div>
     <form onSubmit={e => {e.preventDefault(); void submit();}} onDragOver={e => e.preventDefault()} onDrop={e => {e.preventDefault();addImages(Array.from(e.dataTransfer.files));}}>
-      <details><summary>Agentes · {selected.length ? selected.join(', ') : 'seleccionar'}</summary>
-        {agents.isError && <p role="alert">Inventario Wazuh no disponible. <button type="button" onClick={() => agents.refetch()}>Reintentar</button></p>}
-        <button type="button" onClick={() => setScope(options.map(a=>a.id))}>Todos</button> <button type="button" onClick={() => setScope([])}>Ninguno</button>
+      {automatic && config.data && <div className="fb-scope-controls">
+        <div role="group" aria-label="Alcance de la pregunta">
+          {(['auto','all','manual'] as const).map(value => <button key={value} type="button" disabled={isWorking}
+            aria-pressed={mode === value} onClick={() => {setMode(value); setPendingId(null);}}>
+            {modeLabels[value]}</button>)}
+        </div>
+        <label>Respuesta <select value={config.data.preferences.detail} disabled={saving}
+          onChange={e=>void changePreferences({detail:e.target.value as Preferences['detail']})}>
+          <option value="brief">Breve</option><option value="normal">Normal</option><option value="technical">Técnica</option>
+        </select></label>
+        <label><input type="checkbox" checked={config.data.preferences.suggestions} disabled={saving}
+          onChange={e=>void changePreferences({suggestions:e.target.checked})}/> Sugerencias</label>
+      </div>}
+      {(!automatic || mode === 'manual') && <details open={automatic || undefined}>
+        <summary>Agentes · {selected.length ? selected.join(', ') : 'seleccionar'}</summary>
+        {agents.isError && <p role="alert">Inventario de agentes inaccesible. <button type="button" onClick={() => agents.refetch()}>Reintentar</button></p>}
+        <button type="button" onClick={() => choose(options.map(a=>a.id))}>Seleccionar todos</button>
+        <button type="button" onClick={() => choose([])}>Ninguno</button>
         <div className="fb-agents">{options.map(a=><label key={a.id}><input type="checkbox" checked={selected.includes(a.id)}
-          onChange={e=>setScope(e.target.checked ? [...selected,a.id] : selected.filter(id=>id!==a.id))}/> {a.name} ({a.id})</label>)}</div></details>
+          onChange={e=>choose(e.target.checked ? [...selected,a.id] : selected.filter(id=>id!==a.id))}/> {a.name} ({a.id})</label>)}</div>
+      </details>}
+      {automatic && config.data && <div className="fb-inventory">
+        <span>{mode === 'auto' ? 'Podés escribir un nombre, alias o ID.' : mode === 'all' ?
+          'Todos los agentes habilitados, incluido el gestor si está disponible.' : 'La selección limita esta conversación.'}</span>
+        <button type="button" disabled={isWorking || refreshing} onClick={() => void refreshAgents()}>
+          {refreshing ? 'Actualizando…' : 'Actualizar inventario'}</button>
+        {config.data.stale && <span role="status">Inventario sin verificar · {localTime(config.data.version)}</span>}
+      </div>}
+      {config.isError && <p role="alert">No se pudo verificar el modo del servidor.
+        <button type="button" onClick={()=>config.refetch()}>Reintentar</button></p>}
       <textarea aria-label="Pregunta para Fibot"
-        placeholder={isWorking ? 'Fibot está procesando la respuesta…' : 'Preguntá sobre documentación o sobre los agentes seleccionados…'}
+        placeholder={isWorking ? 'Fibot está procesando la respuesta…' : 'Escribí tu pregunta…'}
         value={prompt}
         onPaste={e => {const files = Array.from(e.clipboardData.files);if (files.length) {e.preventDefault();addImages(files);}}}
         onKeyDown={e => {

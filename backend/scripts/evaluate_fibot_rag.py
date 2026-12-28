@@ -114,7 +114,11 @@ def main():
     if not 1 <= args.limit <= 50:
         parser.error('--limit debe estar entre 1 y 50')
     cases = json.loads(args.cases.read_text())
-    corpus = {path.stem: parse(path.read_text()) for path in args.corpus.glob('*.md') if path.name != 'README.md'}
+    # Aceptar tanto la raíz histórica del corpus como una carpeta de fuentes personalizada.
+    sources = args.corpus / 'evaluation'
+    if not sources.is_dir():
+        sources = args.corpus
+    corpus = {path.stem: parse(path.read_text()) for path in sources.glob('*.md') if path.name != 'README.md'}
     validate(cases, corpus)
     report = asyncio.run(evaluate(args, cases, corpus))
     args.output.parent.mkdir(parents=True, exist_ok=True)

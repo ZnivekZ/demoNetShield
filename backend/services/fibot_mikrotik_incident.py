@@ -13,7 +13,7 @@ from pydantic import Field, model_validator
 from config import get_settings
 from services.fibot_mikrotik import MikroTikRead, read_mikrotik
 from services.fibot_mikrotik_history import MikroTikLogSearch, read_stored_mikrotik_logs, time_bounds
-from services.fibot_queries import Arguments, Search, compile_search, index_search, result
+from services.fibot_queries import Arguments, Search, agent_counts, compile_search, index_search, result
 from services.mikrotik_log_collector import iso_utc, router_key
 from services.mikrotik_wan_snapshot import read_stored_wan_snapshots
 
@@ -283,6 +283,7 @@ async def investigate_mikrotik_incident(q: MikroTikIncidentInvestigation, agents
             sources.append(_source(name, "observed" if found["total_documents"] else "no_matches",
                                    found["total_documents"], len(found["rows"]), note,
                                    {"selected_agents": len(agents), "agents_sample": agents[:10],
+                                              "agent_counts": agent_counts(raw, agents),
                                     "time_field": settings.fibot_alert_time_field, "query_id": query_id}))
         except Exception as exc:
             logger.warning("fibot_incident_source_failed", source="wazuh_alerts", error_type=type(exc).__name__)

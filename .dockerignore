@@ -43,9 +43,10 @@ docs/
 postman/
 context/
 documentosFunciones/
-*.md
-!backend/prompts/*.md
-!corpus/wazuh/*.md
+**/*.md
+!backend/prompts/fibot_normalize.md
+!corpus/wazuh/evaluation/*.md
+corpus/wazuh/evaluation/README.md
 PENDIENTES.md
 
 # ── IDE y OS ──────────────────────────────────────────────────────

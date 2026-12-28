@@ -42,9 +42,23 @@ def index_turn(turn: FibotTurn, attachments=()) -> FibotMemory:
     for item in turn.results or []:
         if not isinstance(item, dict):
             continue
-        facts.append({key: item.get(key) for key in
-                      ("source", "resource", "group", "query", "window", "total_documents", "scope", "notice")
-                      if item.get(key) is not None})
+        fact = {key: item.get(key) for key in
+                ("source", "resource", "group", "query", "window", "total_documents", "scope", "notice")
+                if item.get(key) is not None}
+        info = item.get("provenance")
+        if info:
+            fact["effective_agents"] = info["agents"]
+            fact["queried_at"] = info["queried_at"]
+            fact["status"] = info["status"]
+        if item.get("sources"):
+            fact.pop("total_documents", None)
+            fact["sources"] = [{"name": s["name"], "status": s["status"],
+                                "total_documents": s.get("verified_total", s.get("total_documents"))
+                                if s["status"] not in {"error", "not_checked", "not_applicable"} else None}
+                               for s in item["sources"]]
+        if fact.get("status") == "not_checked":
+            fact.pop("total_documents", None)
+        facts.append(fact)
     visual_text = " ".join(attachment.extracted_text for attachment in attachments if attachment.extracted_text)
     if visual_text:
         facts.append({"source": "image", "extracted_text": visual_text[:2000],
@@ -146,6 +160,8 @@ async def search(query: MemorySearch, agents: list[str], before: datetime) -> di
                 continue
             for left in newer.facts:
                 for right in older.facts:
+                    if left.get("effective_agents", newer.agents) != right.get("effective_agents", older.agents):
+                        continue
                     a, b = left.get("total_documents"), right.get("total_documents")
                     if (left.get("source") not in {"alerts", "archives"} or
                         not isinstance(a, int) or not isinstance(b, int) or _signature(left) != _signature(right)):
@@ -163,3 +179,45 @@ async def search(query: MemorySearch, agents: list[str], before: datetime) -> di
     return {"source": "history", "resource": "past_investigations", "rows": items,
             "total_documents": len(items), "comparaciones_compatibles": comparisons[:10],
             "notice": "Antecedentes guardados; una pregunta previa no prueba que el hecho ocurriera. Comprobar vigencia en la fuente."}
+
+
+async def investigation_context(db, turn, plan):
+    """Only reuse structured, reviewed paths from compatible turns in this conversation."""
+    from models.fibot import FibotFeedback
+    from services.fibot_planner import REVIEW_AGE, compatible
+
+    context = {}
+    resume_of = (turn.investigation or {}).get("resume_of")
+    if resume_of:
+        origin = await db.get(FibotTurn, resume_of)
+        if (not origin or origin.chat_id != turn.chat_id or origin.agents != turn.agents
+                or (origin.investigation or {}).get("spec") != plan):
+            raise ValueError("El plan original cambió. Iniciá una investigación nueva.")
+        # A result may be durable just before its checkpoint. Explicitly rejected rows are retried.
+        rejected = {key for key, task in origin.investigation.get("tasks", {}).items() if task.get("issue")}
+        context.update(resume_of=resume_of, rejected=rejected,
+                       saved=[r for r in origin.results if r.get("operation") not in rejected])
+    cutoff = (datetime.fromisoformat(turn.created) - REVIEW_AGE).isoformat()
+    rows = (await db.execute(select(FibotTurn.id, FibotTurn.agents, FibotTurn.investigation, FibotTurn.created)
+        .where(FibotTurn.chat_id == turn.chat_id, FibotTurn.id < turn.id, FibotTurn.status == "done",
+               FibotTurn.created >= cutoff, FibotTurn.created <= turn.created)
+        .order_by(FibotTurn.id.desc()).limit(40))).all()
+    matches = [row for row in rows if row.agents == turn.agents and row.investigation
+               and not row.investigation.get("pending") and compatible(row.investigation.get("spec"), plan)]
+    if not matches:
+        return context
+    context["antecedent"] = {"turn": matches[0].id, "created": matches[0].created,
+                             "window": matches[0].investigation["spec"]["window"],
+                             "totals": matches[0].investigation.get("totals", {})}
+    votes = (await db.scalars(select(FibotFeedback).where(
+        FibotFeedback.turn_id.in_([row.id for row in matches])))).all()
+    approved = {v.turn_id for v in votes if v.review_status == "reevaluado" and v.rating == "up" and v.updated >= cutoff}
+    approved -= {v.turn_id for v in votes if v.rating == "down"}
+    for row in matches:
+        if row.id in approved:
+            keys = [key for key, t in row.investigation["tasks"].items()
+                    if t.get("status") == "verified" and t.get("round", 0) > 1 and t.get("evidence")]
+            if keys:
+                context.update(reviewed=row.id, procedure=keys)
+                break
+    return context

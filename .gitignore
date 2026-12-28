@@ -108,10 +108,12 @@ backend/data/geoip/*.mmdb
 # Docs
 docs/*
 
-# Markdown local (el prompt de Fibot es necesario en runtime)
+# Solo se versionan el README principal, el prompt y las fuentes de evaluación de FiBot.
 *.md
 !/README.md
 !/backend/prompts/fibot_normalize.md
+!/corpus/wazuh/evaluation/*.md
+/corpus/wazuh/evaluation/README.md
 
 # Daily Digest — runtime artifacts (DO NOT COMMIT)
 backend/data/cisa_kev.json

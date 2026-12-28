@@ -766,7 +766,7 @@ postman/NetShield.postman_collection.json
 
 ## 📚 Documentación adicional
 
-Las notas técnicas y el corpus RAG en Markdown son archivos locales y no se incluyen en Git.
+Las notas técnicas y las referencias adicionales de Wazuh se mantienen en local. Git incluye el prompt de FiBot y las nueve fuentes de [evaluación de Wazuh](corpus/wazuh/evaluation/). El despliegue no las publica automáticamente en la base de conocimiento.
 | [`docs/`](docs/) | Diagramas de arquitectura, índice de rutas, documentación por módulo |
 | [`backend/.env.example`](backend/.env.example) | Variables de entorno del backend con descripción |
 

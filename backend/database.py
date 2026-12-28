@@ -91,6 +91,10 @@ async def init_db() -> None:
         def _migrate(sync_conn):
             from sqlalchemy import inspect, text
             inspector = inspect(sync_conn)
+            if "investigation" not in {c["name"] for c in inspector.get_columns("fibot_turns")}:
+                sync_conn.execute(text("ALTER TABLE fibot_turns ADD COLUMN investigation JSON"))
+            if "scope_info" not in {c["name"] for c in inspector.get_columns("fibot_turns")}:
+                sync_conn.execute(text("ALTER TABLE fibot_turns ADD COLUMN scope_info JSON"))
             if "rating" not in {c["name"] for c in inspector.get_columns("fibot_turns")}:
                 sync_conn.execute(text("ALTER TABLE fibot_turns ADD COLUMN rating VARCHAR(4)"))
             if "deleting" not in {c["name"] for c in inspector.get_columns("fibot_chats")}:

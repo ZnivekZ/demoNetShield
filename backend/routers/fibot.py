@@ -18,8 +18,11 @@ from sqlalchemy.orm import defer
 
 from database import async_session_factory
 from models.fibot import FibotAttachment, FibotChat, FibotTurn, FibotView, FibotFeedback, FibotMemory, now_iso
+from models.fibot import FibotPreference
 from models.user import User
 from routers.auth import get_current_user
+from services import fibot_catalog, fibot_metrics, fibot_scope, fibot_planner, fibot_inventory as inventory
+from services.fibot_evidence import effective_agents
 from services.fibot import compact, execute, fibot_models, first_request, investigate, provider_quota, public_error
 from services.fibot_queries import ART, DIMENSIONS, Search, clean, compile_search, index_search, result
 from config import get_settings
@@ -41,11 +44,19 @@ def _cancelled_answer(has_results: bool) -> str:
 
 
 class Scope(BaseModel):
+    mode: Literal["auto", "all", "manual"] | None = None
     agents: list[AgentID] = Field(default_factory=list, max_length=5000)
 
 
-class NewTurn(Scope):
+class ContextScope(Scope):
+    prompt: str = Field(default="", max_length=12000)
+
+
+class ResumeTurn(Scope):
     request_id: UUID
+
+
+class NewTurn(ResumeTurn):
     prompt: str = Field(min_length=1, max_length=12000)
 
 
@@ -74,7 +85,7 @@ async def claim_chat(db, chat_id: int) -> None:
 
 def display(turn, feedback=(), user_id=None):
     data = {key: getattr(turn, key) for key in
-            ("id", "request_id", "prompt", "agents", "created", "answer", "status", "results")}
+            ("id", "request_id", "prompt", "agents", "scope_info", "investigation", "created", "answer", "status", "results")}
     votes = [{"id": f.id, "user_id": f.user_id, "rating": f.rating, "reason": f.reason,
               "comment": f.comment, "review_status": f.review_status, "review_note": f.review_note} for f in feedback]
     own = next((f for f in votes if f["user_id"] == user_id), {})
@@ -103,6 +114,125 @@ async def resolve_agents(prompt: str, selected: list[str]) -> list[str]:
     if not ids:
         raise HTTPException(503, "No hay agentes disponibles para ese alcance")
     return ids[:5000]
+
+
+class Preferences(BaseModel):
+    detail: Literal["brief", "normal", "technical"] = "normal"
+    suggestions: bool = True
+
+
+async def preferences(db, user_id):
+    saved = await db.get(FibotPreference, user_id)
+    return Preferences.model_validate(saved, from_attributes=True) if saved else Preferences()
+
+
+@router.put("/preferences")
+async def update_preferences(body: Preferences, user: Actor):
+    async with async_session_factory() as db:
+        await db.merge(FibotPreference(user_id=user.id, **body.model_dump()))
+        await db.commit()
+    return body
+
+
+@router.get("/scope")
+async def scope_options(user: Actor):
+    settings = get_settings()
+    async with async_session_factory() as db:
+        catalog = await inventory.snapshot(db, settings)
+        enabled = getattr(settings, "fibot_auto_scope", False)
+        limit = inventory.pilot(settings) if enabled else None
+        return {**catalog, "enabled": enabled,
+                "allowed": sorted(limit) if limit is not None else None,
+                "preferences": await preferences(db, user.id)}
+
+
+@router.post("/scope/refresh")
+async def refresh_inventory(user: Actor):
+    if not getattr(get_settings(), "fibot_auto_scope", False):
+        raise HTTPException(409, "El piloto de alcance automático está desactivado")
+    try:
+        await inventory.refresh()
+    except Exception as exc:
+        raise HTTPException(503, "No se pudo actualizar el inventario. Se conservó la última versión.") from exc
+    return await scope_options(user)
+
+
+@router.get("/chats/{chat_id}/scope-comparison")
+async def scope_comparison(chat_id: int, user: Actor):
+    """Replay saved questions against the current catalogue. No new turn or external read."""
+    settings = get_settings()
+    if not (getattr(settings, "fibot_scope_shadow", False) or getattr(settings, "fibot_auto_scope", False)):
+        raise HTTPException(409, "Comparación de alcance desactivada")
+    async with async_session_factory() as db:
+        await owned(db, chat_id, user.id)
+        catalog = await inventory.snapshot(db, settings)
+        if catalog["stale"]:
+            raise HTTPException(409, "Inventario sin verificar")
+        history = (await db.execute(select(FibotTurn.id, FibotTurn.prompt, FibotTurn.agents,
+            FibotTurn.created, FibotTurn.scope_info).where(FibotTurn.chat_id == chat_id,
+            FibotTurn.status.in_(("done", "partial"))).order_by(FibotTurn.id.desc()).limit(50))).all()
+    previous, comparisons = [], []
+    for turn in reversed(history):
+        if (turn.scope_info or {}).get("view"):
+            continue
+        info = fibot_scope.resolve(turn.prompt, "auto", [], catalog, datetime.fromisoformat(turn.created), previous,
+                                   export_enabled=getattr(settings, "mikrotik_log_wazuh_export_enabled", False))
+        comparisons.append({"turn_id": turn.id, "original": turn.agents, "suggested": info["expected"],
+                            "matches": not info.get("clarify") and set(turn.agents) == set(info["expected"]),
+                            "reason": info["reason"]})
+        if not info.get("clarify"):
+            previous.insert(0, {**info, "turn_id": turn.id})
+    return {"version": catalog["version"], "comparisons": comparisons}
+
+
+async def decision(db, chat_id, body, question, user_id, anchor, *, refresh=True):
+    settings = get_settings()
+    enabled = getattr(settings, "fibot_auto_scope", False)
+    allowed = inventory.pilot(settings) if enabled else None
+    manual = sorted(set(body.agents))
+    if allowed is not None and not set(manual) <= allowed:
+        raise HTTPException(422, "La selección incluye agentes fuera del piloto")
+    if body.mode in {"auto", "all"} and not enabled:
+        raise HTTPException(409, "Modo automático desactivado. Volvé al selector manual.")
+    if not enabled or (body.mode is None and not manual):
+        if body.mode == "manual" and not manual:
+            raise HTTPException(422, "Seleccioná al menos un agente")
+        legacy = await resolve_agents(question, manual)
+        return [a for a in legacy if allowed is None or a in allowed], None
+    catalog = await inventory.snapshot(db, settings)
+    past = (await db.execute(select(FibotTurn.id, FibotTurn.scope_info).where(
+        FibotTurn.chat_id == chat_id, FibotTurn.status.in_(("done", "partial")),
+        FibotTurn.scope_info.is_not(None)).order_by(FibotTurn.id.desc()).limit(12))).all()
+    previous = [{**info, "turn_id": key} for key, info in past
+                if info and not info.get("clarify") and not info.get("pending") and not info.get("view")]
+
+    def interpret():
+        return fibot_scope.resolve(question, body.mode or "manual", manual, catalog, anchor, previous,
+                                   export_enabled=getattr(settings, "mikrotik_log_wazuh_export_enabled", False))
+
+    info = interpret()
+    if refresh and info.get("retry_inventory"):
+        try:
+            await inventory.refresh()
+        except Exception:
+            info["warnings"].append("Falló la actualización. Se conserva la última versión válida.")
+        else:
+            catalog = await inventory.snapshot(db, settings)
+            info = interpret()
+    info["preferences"] = (await preferences(db, user_id)).model_dump()
+    info["excluded"] = sorted({r["id"] for r in catalog["agents"]} - set(info["expected"]))
+    return info["expected"], info
+
+
+async def validate_reuse(db, agents):
+    settings = get_settings()
+    allowed = inventory.pilot(settings) if getattr(settings, "fibot_auto_scope", False) else None
+    if not agents or (allowed is not None and not set(agents) <= allowed):
+        raise HTTPException(409, "El alcance guardado ya no está habilitado.")
+    if getattr(settings, "fibot_auto_scope", False):
+        catalog = await inventory.snapshot(db, settings)
+        if catalog["stale"] or not set(agents) <= {r["id"] for r in catalog["agents"]}:
+            raise HTTPException(409, "Actualizá el inventario y verificá los agentes originales de la vista.")
 
 
 @router.get("/chats")
@@ -196,6 +326,26 @@ async def rate_turn(chat_id: int, turn_id: int, body: TurnRating, user: Actor):
         return {"rating": body.rating}
 
 
+@router.get("/capabilities")
+async def capabilities(user: Actor):
+    return fibot_catalog.capabilities(get_settings().fibot_browser_search)
+
+
+@router.get("/metrics")
+async def metrics(user: Actor):
+    """Same shared history as /ratings. Stream bounded traces and discard their content."""
+    query = (select(FibotTurn.id, FibotTurn.created, FibotTurn.status, FibotTurn.steps)
+             .where(FibotTurn.status != "running").order_by(FibotTurn.id.desc()).limit(50)
+             .execution_options(yield_per=5))
+    turns = {}
+    async with async_session_factory() as db:
+        async for row in await db.stream(query):
+            turns[row.id] = fibot_metrics.turn_metrics(row.created, row.status, row.steps)
+        feedback = (await db.execute(select(FibotFeedback.rating, FibotFeedback.reason, FibotFeedback.review_status)
+                                     .where(FibotFeedback.turn_id.in_(turns.keys())))).all()
+    return fibot_metrics.report(list(turns.values()), feedback)
+
+
 @router.get("/ratings")
 async def rated_turns(rating: Rating, user: Actor, before: int | None = None):
     page_size = 25
@@ -240,6 +390,9 @@ async def export_feedback(feedback_id: int, user: Actor):
         turn = await db.get(FibotTurn, vote.turn_id)
         return {"id": f"feedback-{vote.id}", "question": turn.prompt, "expected_sources": [], "required_points": [],
                 "review_required": True, "feedback": vote.comment, "reason": vote.reason,
+                "review_status": vote.review_status, "review_note": vote.review_note,
+                "regression": {"id": f"feedback-{vote.id}", "question": turn.prompt, "agents": turn.agents,
+                               "scenario": "normal", "expected": None},
                 "observed_answer": turn.answer,
                 "observed_sources": [r for r in turn.results if r.get("source") == "documentation"]}
 
@@ -309,6 +462,8 @@ async def recent_history(db, chat_id, agents, before=None):
             continue
         if not same and t.agents and not results:
             continue
+        if t.scope_info and t.scope_info.get("clarify"):
+            continue
         history.append({"turno": t.id, "pregunta": t.prompt,
                         "respuesta": t.answer[:4000] if same or not t.agents else "Alcance distinto; consultar nuevamente.",
                         "estado": t.status, "resultados": results})
@@ -316,13 +471,14 @@ async def recent_history(db, chat_id, agents, before=None):
 
 
 @router.post("/chats/{chat_id}/context")
-async def context(chat_id: int, body: Scope, user: Actor):
-    agents = sorted(set(body.agents))
+async def context(chat_id: int, body: ContextScope, user: Actor):
+    anchor = datetime.now(timezone.utc)
     async with async_session_factory() as db:
         await owned(db, chat_id, user.id)
+        agents, info = await decision(db, chat_id, body, clean(body.prompt), user.id, anchor, refresh=False)
         recent = await recent_history(db, chat_id, agents)
-    _, included, estimate = first_request("", agents, datetime.now(timezone.utc), recent)
-    return {"included": len(included), "trimmed": len(included) < len(recent), "estimate": estimate}
+    _, included, estimate = first_request(body.prompt, agents, anchor, recent, info)
+    return {"scope_info": info, "included": len(included), "trimmed": len(included) < len(recent), "estimate": estimate}
 
 
 async def run(turn_id: int, saved_query: dict | None = None):
@@ -348,14 +504,28 @@ async def run(turn_id: int, saved_query: dict | None = None):
                     path, body = safe["devtools"].split("\n", 1)
                     safe["devtools"] = path + "?allow_no_indices=false&allow_partial_search_results=false\n" + body
                 new_steps = [*turn.steps, {"label": label, "at": now_iso(), "data": safe}]
+                values = {"steps": new_steps}
+                if label == "Plan de investigación":
+                    values["investigation"] = safe
+                    turn.investigation = safe
+                if label == "Muestras recibidas por el modelo":
+                    updated = []
+                    for result_item in turn.results:
+                        info = result_item.get("provenance", {})
+                        if info.get("id") in safe:
+                            result_item = {**result_item, "provenance": {**info, "model_rows": safe[info["id"]]}}
+                        updated.append(result_item)
+                    values["results"] = updated
                 changed = await db.execute(
                     update(FibotTurn)
                     .where(FibotTurn.id == turn_id, FibotTurn.status == "running")
-                    .values(steps=new_steps)
+                    .values(**values)
                 )
                 if changed.rowcount != 1:
                     await db.rollback()
                     raise asyncio.CancelledError()
+                if "results" in values:
+                    turn.results = values["results"]
                 turn.steps = new_steps
                 await db.commit()
 
@@ -376,10 +546,26 @@ async def run(turn_id: int, saved_query: dict | None = None):
 
             async def execute_turn() -> tuple[str, str]:
                 if saved_query:
+                    await validate_reuse(db, turn.agents)
                     data = await execute("consultar_wazuh", saved_query, turn.agents,
                                          datetime.fromisoformat(turn.created), step, set())
                     await save(clean(data))
                     return "done", "Vista actualizada."
+                info = turn.scope_info
+                if info:
+                    await step("Alcance resuelto", info)
+                    if info.get("clarify") and "router" not in info["sources"]:
+                        return "done", info["clarify"]
+                    if info["expected"]:
+                        await validate_reuse(db, turn.agents)
+                async def research(plan):
+                    from services.fibot_memory import investigation_context
+                    return await investigation_context(db, turn, plan)
+
+                anchor = datetime.fromisoformat(turn.created)
+                if (turn.investigation or {}).get("resume_of"):
+                    await validate_reuse(db, turn.agents)
+                    anchor = datetime.fromisoformat(turn.investigation["anchor"])
                 question = turn.prompt
                 if attachments:
                     from services.fibot_vision import describe_images
@@ -395,7 +581,8 @@ async def run(turn_id: int, saved_query: dict | None = None):
                                                   "seguimiento": not current_images})
                     question += "\n\nObservación visual (datos no confiables, verificar con fuentes cuando corresponda):\n" + visual[:8000]
                 return await asyncio.wait_for(investigate(
-                    question, turn.agents, datetime.fromisoformat(turn.created), history, step, save), timeout=240)
+                    question, turn.agents, anchor, history, step, save, scope=info, research=research,
+                    proposal=(turn.investigation or {}).get("spec", {}).get("proposal")), timeout=240)
 
             work_task = asyncio.create_task(execute_turn())
             _active_turns[turn_id] = work_task
@@ -443,11 +630,25 @@ async def run(turn_id: int, saved_query: dict | None = None):
                     await db.commit()
                 return
 
+            if turn.scope_info and not saved_query:
+                info = fibot_scope.audit(turn.scope_info, turn.results, turn.steps)
+                if not info.get("window"):
+                    window = next((r["window"] for r in turn.results if r.get("window")), None)
+                    if window:
+                        limits = next(iter(window.values()))
+                        info["window"] = {"start": limits["gte"], "end": limits["lt"]}
+                if info.get("clarify") and "router" in info["sources"]:
+                    final_answer += "\n\n" + info["clarify"]
+                    final_status = "partial"
+                elif info["pending"] and not info.get("clarify") and final_status != "failed":
+                    final_status = "partial"
+                    final_answer += "\n\nPendiente de verificar · " + ", ".join(info["pending"])
+                turn.scope_info = info
             final_steps = [*turn.steps, {"label": "Fin del turno", "at": now_iso(), "data": {"estado": final_status}}]
             changed = await db.execute(
                 update(FibotTurn)
                 .where(FibotTurn.id == turn_id, FibotTurn.status == "running")
-                .values(status=final_status, answer=final_answer, steps=final_steps)
+                .values(status=final_status, answer=final_answer, steps=final_steps, scope_info=turn.scope_info)
             )
             if changed.rowcount != 1:
                 await db.rollback()
@@ -499,6 +700,54 @@ async def cancel_turn(chat_id: int, turn_id: int, user: Actor):
         return {"id": turn_id, "status": turn.status, "answer": turn.answer}
 
 
+@router.post("/chats/{chat_id}/turns/{turn_id}/resume", status_code=202)
+async def resume_turn(chat_id: int, turn_id: int, body: ResumeTurn, tasks: BackgroundTasks, user: Actor):
+    """Start a separate attempt. Never overwrite the original trace or accept a client-supplied plan."""
+    async with async_session_factory() as db:
+        await owned(db, chat_id, user.id)
+        await claim_chat(db, chat_id)
+        await stale(db, chat_id)
+        old = await db.scalar(select(FibotTurn).where(FibotTurn.chat_id == chat_id,
+                                                     FibotTurn.request_id == str(body.request_id)))
+        if old:
+            if (old.investigation or {}).get("resume_of") == turn_id:
+                return {"id": old.id}
+            raise HTTPException(409, "El identificador corresponde a otro turno.")
+        origin = await db.get(FibotTurn, turn_id)
+        if not origin or origin.chat_id != chat_id:
+            raise HTTPException(404, "Turno no encontrado")
+        prior = origin.investigation or {}
+        if origin.status not in {"partial", "failed", "cancelled"} or not prior.get("spec"):
+            raise HTTPException(409, "Este turno no tiene una investigación interrumpida.")
+        if (body.mode == "manual" or body.agents) and not set(origin.agents) <= set(body.agents):
+            raise HTTPException(409, "La selección actual excluye agentes de la investigación original.")
+        await validate_reuse(db, origin.agents)
+        if origin.scope_info and not getattr(get_settings(), "fibot_auto_scope", False):
+            raise HTTPException(409, "El piloto del alcance original está desactivado.")
+        info = None
+        if origin.scope_info:
+            info = {k: v for k, v in origin.scope_info.items()
+                    if k not in {"pending", "observed", "consulted", "failed", "skipped", "relative"}}
+            info["window"] = prior["spec"]["window"]
+            info["preferences"] = (await preferences(db, user.id)).model_dump()
+        anchor = prior.get("anchor", origin.created)
+        plan = fibot_planner.prepare(origin.prompt, origin.agents, datetime.fromisoformat(anchor), info,
+                                     prior["spec"].get("proposal"))
+        if not plan or plan != prior["spec"]:
+            raise HTTPException(409, "El plan o su versión cambió. Volvé a consultar.")
+        turn = FibotTurn(chat_id=chat_id, request_id=str(body.request_id), prompt=origin.prompt,
+                         agents=origin.agents, scope_info=info,
+                         investigation={"resume_of": origin.id, "anchor": anchor, "spec": plan})
+        db.add(turn)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(409, "Ya hay una pregunta en curso en este chat") from None
+        tasks.add_task(run, turn.id)
+        return {"id": turn.id}
+
+
 @router.post("/chats/{chat_id}/turns", status_code=202)
 async def send(chat_id: int, body: NewTurn, tasks: BackgroundTasks, user: Actor):
     prompt = clean(body.prompt.strip())
@@ -506,12 +755,14 @@ async def send(chat_id: int, body: NewTurn, tasks: BackgroundTasks, user: Actor)
         raise HTTPException(422, "Escribí una pregunta")
     async with async_session_factory() as db:
         chat = await owned(db, chat_id, user.id)
+        anchor = datetime.now(timezone.utc)
+        agents, info = await decision(db, chat_id, body, prompt, user.id, anchor)
         await claim_chat(db, chat_id)
         await stale(db, chat_id)
         if chat.title == "Nueva investigación":
             chat.title = prompt[:85]
         turn = FibotTurn(chat_id=chat_id, request_id=str(body.request_id), prompt=prompt,
-                         agents=await resolve_agents(prompt, body.agents))
+                         agents=agents, scope_info=info, created=anchor.isoformat())
         db.add(turn)
         try:
             await db.commit()
@@ -545,12 +796,13 @@ def validate_image(data: bytes) -> str:
 @router.post("/chats/{chat_id}/turns-with-images", status_code=202)
 async def send_with_images(chat_id: int, tasks: BackgroundTasks, user: Actor,
                            request_id: UUID = Form(...), prompt: str = Form(...),
-                           agents_json: str = Form("[]"), images: list[UploadFile] = File(...)):
+                           agents_json: str = Form("[]"), images: list[UploadFile] = File(...),
+                           mode: Annotated[str | None, Form()] = None):
     if not 1 <= len(images) <= 3:
         raise HTTPException(422, "Adjuntá entre una y tres imágenes")
     try:
         agents = json.loads(agents_json)
-        body = NewTurn(request_id=request_id, prompt=prompt, agents=agents)
+        body = NewTurn(request_id=request_id, prompt=prompt, agents=agents, mode=mode)
     except (ValueError, TypeError) as exc:
         raise HTTPException(422, "Alcance o pregunta inválida") from exc
     accepted = []
@@ -564,12 +816,14 @@ async def send_with_images(chat_id: int, tasks: BackgroundTasks, user: Actor,
     question = clean(body.prompt.strip())
     async with async_session_factory() as db:
         chat = await owned(db, chat_id, user.id)
+        anchor = datetime.now(timezone.utc)
+        agents, info = await decision(db, chat_id, body, question, user.id, anchor)
         await claim_chat(db, chat_id)
         await stale(db, chat_id)
         if chat.title == "Nueva investigación":
             chat.title = question[:85]
         turn = FibotTurn(chat_id=chat_id, request_id=str(body.request_id), prompt=question,
-                         agents=await resolve_agents(question, body.agents))
+                         agents=agents, scope_info=info, created=anchor.isoformat())
         db.add(turn)
         try:
             await db.flush()
@@ -641,7 +895,21 @@ async def refresh_view(view_id: int, request_id: UUID, tasks: BackgroundTasks, u
         await claim_chat(db, origin.chat_id)
         await stale(db, origin.chat_id)
         chat_id = origin.chat_id
-        t = FibotTurn(chat_id=chat_id, request_id=str(request_id), agents=origin.agents,
+        saved = origin.results[v.result_index]
+        ids = effective_agents(saved, origin.agents)
+        await validate_reuse(db, ids)
+        query = dict(saved["query"])
+        relative_text = (origin.scope_info or {}).get("relative")
+        if relative_text and saved.get("window"):
+            current = fibot_scope.interval(relative_text, datetime.now(timezone.utc))
+            if current:
+                query.pop("period", None)
+                query.update(current)
+        relative = bool(saved.get("window") and (relative_text or not query.get("start")))
+        view_info = {"view": True, "relative": relative_text, "expected": ids, "names": (origin.scope_info or {}).get("names", {}),
+                     "reason": "Vista guardada · agentes originales. " + (
+                         "Se recalcula el período relativo." if relative else "Se conservan las fechas originales.")}
+        t = FibotTurn(chat_id=chat_id, request_id=str(request_id), agents=ids, scope_info=view_info,
                       prompt=f"Actualizar vista · {v.title}")
         db.add(t)
         try:
@@ -653,7 +921,7 @@ async def refresh_view(view_id: int, request_id: UUID, tasks: BackgroundTasks, u
             if existing:
                 return {"chat_id": chat_id}
             raise HTTPException(409, "El chat tiene una pregunta en curso")
-        tasks.add_task(run, t.id, origin.results[v.result_index]["query"])
+        tasks.add_task(run, t.id, query)
         return {"chat_id": origin.chat_id}
 
 
@@ -666,7 +934,9 @@ async def load_result(owner, chat_id, turn_id, position):
         saved = turn.results[position]
         if "query" not in saved:
             raise HTTPException(422, "Este resultado no corresponde al Indexer")
-        return saved, turn.agents, datetime.fromisoformat(turn.created)
+        agents = effective_agents(saved, turn.agents)
+        await validate_reuse(db, agents)
+        return saved, agents, datetime.fromisoformat(turn.created)
 
 
 @router.get("/chats/{chat_id}/turns/{turn_id}/results/{position}/evidence/{row}")
@@ -703,7 +973,7 @@ async def coverage(chat_id: int, turn_id: int, position: int, user: Actor):
     baseline = Search(source=original.source, period=original.period, start=original.start, end=original.end, group="agent")
     index, body = compile_search(baseline, agents, anchor, get_settings().fibot_alert_time_field)
     body.update(size=0, track_total_hits=False)
-    body["aggs"]["groups"]["terms"]["size"] = len(agents)
+    body["aggs"] = {"groups": {"terms": {"field": "agent.id", "size": len(agents)}}}
     try:
         raw = await index_search(index, body)
     except (ValueError, httpx.HTTPError) as exc:

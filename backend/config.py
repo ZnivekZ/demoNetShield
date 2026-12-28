@@ -104,6 +104,12 @@ class Settings(BaseSettings):
     fibot_turn_tokens: int = 18000
     fibot_browser_search: bool = False
     fibot_auto_model: bool = True
+    # Explicit opt-in. In active mode the pilot also bounds legacy and saved-view queries.
+    fibot_auto_scope: bool = False
+    fibot_scope_shadow: bool = False
+    fibot_scope_agents: str = ""
+    fibot_catalog_refresh_seconds: int = Field(300, ge=30, le=86400)
+    fibot_agent_overrides: dict[str, dict] = Field(default_factory=dict)
     fibot_model_attempts: int = 8
     # Independent RAG store; existing application data stays on DATABASE_URL.
     rag_enabled: bool = False

@@ -204,6 +204,9 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("netshield_starting", env=settings.app_env)
     await init_db()
+    if settings.fibot_auto_scope or settings.fibot_scope_shadow:
+        from services.fibot_inventory import refresh_loop
+        app.state.fibot_inventory_task = asyncio.create_task(refresh_loop(), name="fibot_inventory")
     from services.fibot_memory import backfill_memory
     app.state.fibot_memory_task = asyncio.create_task(backfill_memory(), name="fibot_memory_backfill")
     from services import rag
@@ -346,6 +349,10 @@ async def lifespan(app: FastAPI):
     task = getattr(app.state, "candidate_task", None)
     if task:
         task.cancel()
+    task = getattr(app.state, "fibot_inventory_task", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     task = getattr(app.state, "fibot_memory_task", None)
     if task:
         task.cancel()

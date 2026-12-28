@@ -191,6 +191,23 @@ class CrowdSecService:
 
     # ── Decisions ─────────────────────────────────────────────────────────
 
+    async def verified_ip_decisions(self, ip: str) -> list[dict]:
+        """Exact IP snapshot for diagnostics. Propagate transport errors and malformed responses."""
+        from ipaddress import ip_address
+        address = ip_address(ip)
+        result = await self._request("GET", "/v1/decisions", params={"ip": str(address)})
+        if result is None:
+            return []
+        if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
+            raise CrowdSecUnavailable("Formato de decisiones no verificable")
+        matches = []
+        for item in result:
+            if str(item.get("scope", "ip")).lower() != "ip":
+                continue
+            if ip_address(item.get("ip") or item.get("value")) == address:
+                matches.append({"ip": str(address), **{key: item.get(key) for key in ("type", "scenario", "duration")}})
+        return matches
+
     async def get_decisions(
         self,
         ip: str | None = None,

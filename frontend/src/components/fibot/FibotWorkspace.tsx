@@ -119,9 +119,44 @@ function Upload() {
   </section>;
 }
 
+type TurnMetrics = {
+  turns: number; statuses: Record<string, number>; tokens: number; missing_usage: number;
+  tokens_per_turn: number | null; p95_ms: number | null; timed_turns: number; errors: number; index_requests: number;
+};
+type HistoryMetrics = TurnMetrics & {
+  versions: Record<string, TurnMetrics>; ratings: Record<string, number>; pending_reviews: number;
+};
+
+function Metrics() {
+  const [open, setOpen] = useState(false);
+  const query = useQuery({queryKey: ['fibot-ratings', 'metrics'], enabled: open,
+    queryFn: () => get<HistoryMetrics>('/fibot/metrics')});
+  const data = query.data;
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Rendimiento y valoraciones de los últimos 50 turnos finalizados</summary>
+    {query.isLoading && <p role="status">Cargando métricas…</p>}
+    {query.isError && <p role="alert">{error(query.error)} <button onClick={() => query.refetch()}>Reintentar</button></p>}
+    {data && (data.turns === 0 ? <p>Todavía no hay turnos finalizados.</p> : <>
+      <p>{data.turns} turnos · {data.ratings.up ?? 0} votos útiles · {data.ratings.down ?? 0} votos negativos · {data.pending_reviews} revisiones pendientes</p>
+      {Object.entries(data.versions).map(([version, group]) => <article className="fb-review-card" key={version}>
+        <strong>FiBot · {version} · {group.turns} turnos</strong>
+        <p>{group.statuses.done ?? 0} completos · {group.statuses.partial ?? 0} parciales · {group.statuses.failed ?? 0} fallidos · {group.statuses.cancelled ?? 0} cancelados</p>
+        <p>{group.p95_ms === null ? 'Sin tiempos disponibles' :
+          'El 95 % terminó en ' + (group.p95_ms / 1000).toLocaleString('es-AR') + ' s o menos (' + group.timed_turns + ' medidos)'}
+          {' · '}{group.errors} errores de proveedor
+          {version !== 'sin versión' && version !== '1.0' && ' · ' + group.index_requests + ' solicitudes al Indexer'}</p>
+        <p>{group.tokens.toLocaleString('es-AR')} tokens de chat informados
+          {' · '}{group.tokens_per_turn === null ? 'Promedio sin datos completos' : group.tokens_per_turn.toLocaleString('es-AR') + ' por turno'}
+          {group.missing_usage > 0 && ' · ' + group.missing_usage + ' solicitudes sin consumo informado'}</p>
+      </article>)}
+      <small>El estado completo indica que el turno terminó. La exactitud se comprueba con los casos de evaluación.</small>
+    </>)}
+  </details>;
+}
+
 function History() {
   const chats = useQuery({queryKey: ['fibot-chats'], queryFn: () => get<{id: number; title: string}[]>('/fibot/chats')});
-  return <section className="fb-knowledge"><h1>Historial compartido</h1><RatedResponses openTurn={(id) => {window.location.href = '/fibot?chat=' + id;}}/>
+  return <section className="fb-knowledge"><h1>Historial compartido</h1><Metrics/><RatedResponses openTurn={(id) => {window.location.href = '/fibot?chat=' + id;}}/>
     {chats.isError && <p role="alert">{error(chats.error)}</p>}{chats.data?.map(chat => <p key={chat.id}><Link to={'/fibot?chat=' + chat.id}>{chat.title}</Link></p>)}</section>;
 }
 

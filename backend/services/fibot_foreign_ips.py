@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import Field, model_validator
 
-from services.fibot_queries import Arguments, Search, compile_search, index_search
+from services.fibot_queries import Arguments, Search, agent_counts, compile_search, index_search
 from services.geoip_service import GeoIPService
 
 
@@ -39,7 +39,7 @@ async def list_foreign_ips(q: ForeignIPs, agents: list[str], anchor: datetime) -
     window = next(f["range"] for f in body["query"]["bool"]["filter"] if "range" in f)
     body["size"] = 0
     body.pop("sort", None)
-    body["aggs"] = {"groups": {"composite": {"size": 500, "sources": [
+    body["aggs"] = {**body.get("aggs", {}), "groups": {"composite": {"size": 500, "sources": [
         {"ip": {"terms": {"field": "data.srcip"}}},
         {"agent": {"terms": {"field": "agent.id"}}},
         {"host": {"terms": {"field": "data.http_host", "missing_bucket": True}}},
@@ -51,13 +51,18 @@ async def list_foreign_ips(q: ForeignIPs, agents: list[str], anchor: datetime) -
     processed = 0
     after = None
     total_accesses = None
+    counts = {}
     complete = True
     while True:
         if after:
             body["aggs"]["groups"]["composite"]["after"] = after
         raw = await index_search(index, body)
         total = raw["hits"]["total"]
-        total_accesses = total.get("value") if isinstance(total, dict) else total
+        if isinstance(total, dict) and total.get("relation", "eq") != "eq":
+            raise ValueError("El Indexer no devolvió un total exacto")
+        if total_accesses is None:
+            counts = agent_counts(raw, agents)
+            total_accesses = total.get("value") if isinstance(total, dict) else total
         groups = raw.get("aggregations", {}).get("groups", {})
         buckets = groups.get("buckets", [])
         for bucket in buckets:
@@ -90,11 +95,11 @@ async def list_foreign_ips(q: ForeignIPs, agents: list[str], anchor: datetime) -
             complete = False
             break
     return {"source": "archives", "resource": "foreign_ips", "group": "documents",
-            "rows": rows, "total_documents": total_accesses,
+            "rows": rows, "total_documents": total_accesses, "agent_counts": counts,
             "foreign_groups": foreign_count, "unknown_country_groups": unknown_count,
             "page": q.page, "next_page": q.page + 1 if foreign_count > q.page * q.limit else None,
             "truncated": not complete or foreign_count > len(rows),
-            "window": {"timestamp": window},
+            "window": window,
             "scope": f"Accesos NPM de {len(agents)} agentes seleccionados; país de referencia {q.home_country}. "
                      f"Página {q.page}, hasta {q.limit} grupos. El dominio solicitado puede diferir del servidor final; GeoIP es una estimación. "
                      + ("Agrupación completa." if complete else "Agrupación incompleta por límite de seguridad."),

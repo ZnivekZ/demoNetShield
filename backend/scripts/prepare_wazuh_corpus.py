@@ -1,7 +1,7 @@
 """Explicit one-shot download of a small official corpus; never runs in the API.
 
 Preparation dependencies: pip install -r scripts/requirements-rag-tools.txt
-Run from backend: python scripts/prepare_wazuh_corpus.py --output ../corpus/wazuh
+Run from backend: python scripts/prepare_wazuh_corpus.py --output ../corpus/wazuh/evaluation
 """
 import argparse
 from datetime import datetime, timezone

@@ -7,13 +7,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
+import httpx
 import structlog
 from pydantic import Field, field_validator, model_validator
 
 from config import get_settings
 from services.fibot_mikrotik import MikroTikRead, read_mikrotik
 from services.fibot_mikrotik_history import MikroTikLogSearch, read_stored_mikrotik_logs, time_bounds
-from services.fibot_queries import Arguments, Search, compile_search, index_search, result
+from services.fibot_queries import Arguments, Search, agent_counts, compile_search, index_search, result
 from services.mikrotik_log_collector import iso_utc
 from services.ip_reputation import get_reputation_service
 
@@ -149,6 +150,7 @@ async def investigate_ip(q: IPInvestigation, agents: list[str], anchor: datetime
             sources.append(_source(name, "observed" if found["total_documents"] else "no_matches",
                                    count=found["total_documents"], shown=len(found["rows"]), note=note,
                                    coverage={"selected_agents": len(agents), "agents_sample": agents[:10],
+                                              "agent_counts": agent_counts(raw, agents),
                                              "time_field": "timestamp" if resource == "archives"
                                              else settings.fibot_alert_time_field}))
             if resource == "archives" and found["total_documents"]:
@@ -170,8 +172,11 @@ async def investigate_ip(q: IPInvestigation, agents: list[str], anchor: datetime
                             summary_body["aggs"]["groups"]["composite"]["after"] = after
                         try:
                             page = await wazuh_reader(index, summary_body)
-                        except Exception:
-                            if processed or summary_body["aggs"]["groups"]["composite"]["sources"][2]["url"]["terms"]["field"] != "data.url":
+                        except httpx.HTTPStatusError as exc:
+                            # Retry a mapping mismatch once. Transport, quota and authentication failures are final.
+                            detail = exc.response.text[:4096].lower()
+                            if (processed or exc.response.status_code != 400 or "data.url" not in detail
+                                    or not any(word in detail for word in ("fielddata", "keyword", "aggregat"))):
                                 raise
                             summary_body["aggs"]["groups"]["composite"]["sources"][2]["url"]["terms"]["field"] = "data.url.keyword"
                             page = await wazuh_reader(index, summary_body)

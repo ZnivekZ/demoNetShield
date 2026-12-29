@@ -148,30 +148,30 @@ export function HealthView() {
       {/* Stat Cards Row */}
       <div className="health-stat-row">
         <div className="stat-card animate-fade-in-up stagger-1">
-          <div className="health-stat-card__icon" style={{ color: '#22c55e' }}>
+          <div className="health-stat-card__icon" style={{ color: 'var(--bo-success, #22c55e)' }}>
             <CheckCircle size={20} />
           </div>
-          <div className="health-stat-card__value" style={{ color: '#22c55e' }}>
+          <div className="health-stat-card__value" style={{ color: 'var(--bo-success, #22c55e)' }}>
             {healthLoading ? '…' : (summary?.active ?? summary?.ok ?? 0)}
           </div>
           <div className="health-stat-card__label">Activos</div>
         </div>
 
         <div className="stat-card animate-fade-in-up stagger-2">
-          <div className="health-stat-card__icon" style={{ color: '#f59e0b' }}>
+          <div className="health-stat-card__icon" style={{ color: 'var(--bo-warning, #f59e0b)' }}>
             <AlertTriangle size={20} />
           </div>
-          <div className="health-stat-card__value" style={{ color: '#f59e0b' }}>
+          <div className="health-stat-card__value" style={{ color: 'var(--bo-warning, #f59e0b)' }}>
             {healthLoading ? '…' : (summary?.warning ?? 0)}
           </div>
           <div className="health-stat-card__label">En Reparación / Pendientes</div>
         </div>
 
         <div className="stat-card animate-fade-in-up stagger-3">
-          <div className="health-stat-card__icon" style={{ color: '#ef4444' }}>
+          <div className="health-stat-card__icon" style={{ color: 'var(--bo-danger, #ef4444)' }}>
             <XCircle size={20} />
           </div>
-          <div className="health-stat-card__value" style={{ color: '#ef4444' }}>
+          <div className="health-stat-card__value" style={{ color: 'var(--bo-danger, #ef4444)' }}>
             {healthLoading ? '…' : (summary?.critical ?? 0)}
           </div>
           <div className="health-stat-card__label">No Activos</div>

@@ -1,3 +1,5 @@
+import { ActionIllustration } from '../common/ActionIllustration';
+import { mutationState } from '../common/actionStatus';
 import { useEffect, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -192,6 +194,8 @@ export default function ReportsPage() {
     },
   });
 
+  // Sólo la operación más reciente conserva su ilustración.
+  const lastAction = Math.max(prepare.submittedAt, selection.submittedAt, generate.submittedAt, exportPdf.submittedAt);
   const save = async () => {
     setSaving(true); setSaveError(''); setSaved(false);
     try {
@@ -316,6 +320,8 @@ export default function ReportsPage() {
           onClick={() => prepare.mutate({ signature, prompt: prompt.trim(), audience,
             data_sources: [...validSources], date_range: fromDate && toDate ? { from_date: fromDate, to_date: toDate } : undefined,
             attached_documents: [...documents] })}>{prepare.isPending ? 'Preparando…' : 'Preparar informe'}</button>
+        {lastAction === prepare.submittedAt && prepare.variables?.signature === signature &&
+          <ActionIllustration action="prepare" state={mutationState(prepare)} />}
         {prepare.isError && <p role="alert" className="text-xs text-red-300">{(prepare.error as Error).message}</p>}
       </div>
       <div className="xl:col-span-2 space-y-4">
@@ -341,6 +347,8 @@ export default function ReportsPage() {
           <RequestPreview request={prepared.request} />
           <button type="button" className="btn btn-primary" disabled={stale || !prepared.configured || selection.isPending || generate.isPending}
             onClick={() => generate.mutate()}>{generate.isPending ? 'Generando…' : 'Enviar a Groq y generar'}</button>
+          {lastAction === generate.submittedAt && !stale &&
+            <ActionIllustration action="report" state={mutationState(generate, !!generate.data?.success && !!generate.data.data?.html_content)} />}
           {generate.isError && <p role="alert" className="text-xs text-red-300">{(generate.error as Error).message}</p>}
         </div>}
         <div className="glass-card p-4 space-y-3">
@@ -353,6 +361,8 @@ export default function ReportsPage() {
           </div>
           {savedId && <p className="text-xs text-surface-500">Informe guardado #{savedId}</p>}
           {saveError && <p role="alert" className="text-xs text-red-300">{saveError}</p>}
+          {lastAction === exportPdf.submittedAt &&
+            <ActionIllustration action="pdf" state={mutationState(exportPdf)} />}
           {exportPdf.isError && <p role="alert" className="text-xs text-red-300">Error al exportar PDF.</p>}
         </div>
       </div>

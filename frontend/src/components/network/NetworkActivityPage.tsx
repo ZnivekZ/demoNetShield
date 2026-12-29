@@ -67,7 +67,7 @@ function Participants() {
     refetchInterval: 20_000,
   });
   const page = query.data?.data as ActivityPage<ActivityParticipant> | null | undefined;
-  return <section className="glass-card p-4 sm:p-5 space-y-4">
+  return <section data-refresh="network-activity.participants" className="glass-card p-4 sm:p-5 space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="text-base font-semibold text-surface-100">Quién consume</h2>
@@ -138,7 +138,7 @@ function Accesses() {
     : direction === 'inbound'
       ? 'Solo conexiones rastreadas con destino interno identificable. «Sin respuesta» no significa bloqueo. Para bloqueos: logs de firewall; para distinguir webs y recuperar la IP cliente si hay un proxy/CDN: logs del proxy o servidor.'
       : 'Solo conexiones que atraviesan el MikroTik. Para ver tráfico dentro de una misma red conmutada localmente: logs de equipos o sensor en ese segmento.';
-  return <section className="glass-card p-4 sm:p-5 space-y-4">
+  return <section data-refresh="network-activity.accesses" className="glass-card p-4 sm:p-5 space-y-4">
     <div><h2 className="text-base font-semibold text-surface-100">Accesos observados</h2><p className="text-xs text-surface-500">{all ? 'Todos los accesos' : 'Top 10'} por conexiones · agrupados por origen, destino, puerto y protocolo</p>
       {page && <p className="text-[11px] text-surface-500">Vistos en captura: {new Date(page.observed_at).toLocaleString('es-AR')}. No hay hora del último paquete por conexión.</p>}
     </div>

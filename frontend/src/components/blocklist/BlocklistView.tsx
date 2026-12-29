@@ -156,7 +156,7 @@ export function BlocklistView() {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
   return (
-    <div className="bl-page">
+    <div data-refresh="blocklist" className="bl-page">
       <div className="bl-head">
         <div>
           <h1 className="bl-title">

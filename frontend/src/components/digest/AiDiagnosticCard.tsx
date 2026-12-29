@@ -99,7 +99,7 @@ export const AiDiagnosticCard: React.FC<Props> = ({
             <span
               className="text-xs font-bold rounded-full px-3 py-1"
               style={{
-                background: '#f9731618', color: '#fb923c',
+                background: '#f9731618', color: 'var(--bo-warning, #fb923c)',
                 border: '1px solid #f9731633',
               }}
             >
@@ -109,7 +109,7 @@ export const AiDiagnosticCard: React.FC<Props> = ({
             <span
               className="text-xs font-bold rounded-full px-3 py-1"
               style={{
-                background: '#6366f118', color: '#a5b4fc',
+                background: '#6366f118', color: 'var(--bo-accent, #a5b4fc)',
                 border: '1px solid #6366f133',
               }}
             >
@@ -123,7 +123,7 @@ export const AiDiagnosticCard: React.FC<Props> = ({
       {aiIsMock && (
         <div
           className="flex items-start gap-2 px-6 py-2.5 text-xs border-b border-surface-800/40"
-          style={{ background: 'rgba(120,53,15,0.12)', color: '#fbbf24' }}
+          style={{ background: 'rgba(120,53,15,0.12)', color: 'var(--bo-warning, #fbbf24)' }}
         >
           <span className="mt-0.5">💡</span>
           {labSimulation ? <span>Datos y respuesta simulados para comprobar la interfaz.</span> : missingKey ? (

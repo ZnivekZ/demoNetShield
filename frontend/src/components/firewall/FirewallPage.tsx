@@ -151,7 +151,7 @@ function FilterTab() {
             </div>
           ) : (
             <div className="overflow-auto max-h-96 rounded-lg">
-              <table className="data-table">
+              <table data-refresh="firewall-rules" className="data-table">
                 <thead>
                   <tr>
                     <th>Chain</th>
@@ -237,7 +237,7 @@ function FilterTab() {
           Historial de Acciones
         </h2>
         <div className="overflow-auto max-h-64">
-          <table className="data-table">
+          <table data-refresh="action-history" className="data-table">
             <thead>
               <tr>
                 <th>Acción</th>
@@ -332,7 +332,7 @@ function NatTab() {
   };
 
   return (
-    <div className="space-y-4 animate-fade-in-up">
+    <div data-refresh="mikrotik-nat-rules" className="space-y-4 animate-fade-in-up">
       {/* Stats row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {['srcnat', 'dstnat', 'masquerade', 'dst-nat'].map((chain) => {

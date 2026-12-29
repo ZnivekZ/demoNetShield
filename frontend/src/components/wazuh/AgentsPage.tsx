@@ -124,7 +124,7 @@ export function WazuhAgentsPage() {
 
       {/* ── Summary pills ───────────────────────────────────────────── */}
       {summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div data-refresh="wazuh.agents.summary" className="agent-summary grid grid-cols-2 sm:grid-cols-4 gap-3">
           <SummaryPill
             icon={<CheckCircle2 className="w-4 h-4" />}
             label="Activos"
@@ -212,7 +212,7 @@ export function WazuhAgentsPage() {
       )}
 
       {/* ── Agent grid ──────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+      <div data-refresh="wazuh-ext.agents" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
         {isLoading ? (
           [...Array(8)].map((_, i) => (
             <div key={i} className="glass-card p-4 h-32 animate-pulse" />
@@ -279,7 +279,7 @@ function AgentCard({ agent }: { agent: WazuhAgent }) {
   return (
     <Link
       to={`/wazuh/agents/${encodeURIComponent(agent.id)}`}
-      className="glass-card p-4 hover:border-cyan-500/40 transition-all group block"
+      className="ns-row glass-card p-4 hover:border-cyan-500/40 transition-all group block"
     >
       <div className="flex items-start justify-between mb-2">
         <div className="flex items-center gap-2 min-w-0">

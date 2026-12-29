@@ -180,7 +180,7 @@ const MetricCard: React.FC<CardProps> = ({
 }) => {
   const isPositive = (delta ?? 0) > 0;
   const isNeutral = delta === 0 || delta === undefined;
-  const arrowColor = isNeutral ? 'var(--text-tertiary, #525252)' : isPositive ? '#ef4444' : '#22c55e';
+  const arrowColor = isNeutral ? 'var(--text-tertiary, #525252)' : isPositive ? 'var(--bo-danger, #ef4444)' : 'var(--bo-success, #22c55e)';
   const arrow = isNeutral ? '→' : isPositive ? '↑' : '↓';
 
   return (
@@ -195,13 +195,13 @@ const MetricCard: React.FC<CardProps> = ({
       <span className="flex items-start justify-between gap-2">
         <span>
           <span className="block text-xs font-semibold text-surface-400 uppercase tracking-wider">{title}</span>
-          <span className={`block mt-1.5 font-extrabold text-surface-100 leading-none ${typeof today === 'string' && today.length > 14 ? 'text-xl' : 'text-3xl'}`}>{today}</span>
+          <span className={`ns-value block mt-1.5 font-extrabold text-surface-100 leading-none ${typeof today === 'string' && today.length > 14 ? 'text-xl' : 'text-3xl'}`}>{today}</span>
           {yesterday !== undefined && <span className="block mt-1 text-xs text-surface-500">Ayer: {yesterday}</span>}
           {note && <span className="block mt-1.5 text-xs text-surface-400 italic">{note}</span>}
         </span>
         <span className="text-2xl leading-none" aria-hidden="true">{icon}</span>
       </span>
-      <span className="flex items-center gap-1.5 mt-3">
+      <span className="digest-comparison flex items-center gap-1.5 mt-3">
         {delta !== undefined && (
           <>
             <span className="text-base font-bold" style={{ color: arrowColor }}>{arrow}</span>

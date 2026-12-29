@@ -1,3 +1,5 @@
+import { ActionIllustration } from '../common/ActionIllustration';
+import { runState } from '../common/actionStatus';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -314,6 +316,7 @@ export default function AiDiagnosisPage() {
       </button>
     </div>
 
+    <ActionIllustration action="diagnosis" state={runState(start, latest, selectedRunId !== null ? selected : undefined)} />
     {start.isError && <div role="alert" className="text-sm text-red-300">No se pudo iniciar la consulta: {(start.error as Error).message}</div>}
     {latest.isError && <div role="alert" className="text-sm text-red-300">No se pudo leer el diagnóstico: {(latest.error as Error).message}</div>}
     {selected.isError && <div role="alert" className="text-sm text-red-300">No se pudo leer la consulta anterior: {(selected.error as Error).message}</div>}

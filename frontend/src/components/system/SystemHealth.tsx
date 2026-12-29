@@ -52,6 +52,7 @@ export function SystemHealth() {
   const integrationStatuses = [
     {
       name: 'MikroTik',
+      source: 'mikrotik.health',
       icon: <Activity size={15} />,
       isLoading: mtLoading,
       isFetching: mtFetching,
@@ -63,6 +64,7 @@ export function SystemHealth() {
     },
     {
       name: 'Wazuh',
+      source: 'wazuh.health',
       icon: <Shield size={15} />,
       isLoading: wazuhLoading,
       isFetching: wazuhFetching,
@@ -74,6 +76,7 @@ export function SystemHealth() {
     },
     {
       name: 'GLPI',
+      source: 'glpi.status',
       icon: <Package size={15} />,
       isLoading: glpiLoading,
       isFetching: glpiFetching,
@@ -93,9 +96,9 @@ export function SystemHealth() {
     },
   ];
   return (
-    <div className="animate-fade-in-up" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-surface-100)' }}>
+    <div className="system-health animate-fade-in-up" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      <div className="system-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <h2 style={{ fontSize: 'var(--page-title-size, 1.25rem)', fontWeight: 700, color: 'var(--color-surface-100)' }}>
           Sistema
         </h2>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -115,8 +118,8 @@ export function SystemHealth() {
       {tab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           <div className="glass-card" style={{ padding: '1rem 1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.85rem' }}>
-              <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-surface-200)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div className="system-integrations-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.85rem' }}>
+              <h3 style={{ margin: 0, fontSize: 'var(--panel-title-size, 0.875rem)', fontWeight: 600, color: 'var(--color-surface-200)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Activity size={15} style={{ color: 'var(--color-brand-400)' }} />
                 Estado de integraciones
               </h3>
@@ -124,17 +127,17 @@ export function SystemHealth() {
                 Herramientas externas
               </span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'var(--integration-columns, repeat(auto-fit, minmax(220px, 1fr)))', gap: '0.75rem' }}>
               {integrationStatuses.map(service => (
                 <IntegrationStatusCard key={service.name} {...service} />
               ))}
             </div>
           </div>
           {/* ── Row 1: MikroTik, Wazuh (2 cols) ── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1.25rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'var(--system-columns, repeat(2, 1fr))', gap: '1.25rem' }}>
             {/* MikroTik Health */}
-            <div className="glass-card" style={{ padding: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div data-refresh="mikrotik.health" className="glass-card" style={{ padding: '1.5rem' }}>
+              <h3 style={{ fontSize: 'var(--panel-title-size, 0.875rem)', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Activity size={15} style={{ color: 'var(--color-brand-400)' }} />
                 MikroTik Router
                 {mtHealth?.board_name && <span className="badge badge-info">{mtHealth.board_name}</span>}
@@ -195,7 +198,7 @@ export function SystemHealth() {
 
             {/* Wazuh Health */}
             <div className="glass-card" style={{ padding: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <h3 style={{ fontSize: 'var(--panel-title-size, 0.875rem)', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Shield size={15} style={{ color: 'var(--color-brand-400)' }} />
                 Wazuh SIEM
                 {wazuhHealth?.version && <span className="badge badge-info">{wazuhHealth.version}</span>}
@@ -205,14 +208,14 @@ export function SystemHealth() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   {/* Agents Summary */}
                   {agentsSummary && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                    <div data-refresh="wazuh.agents.summary" style={{ display: 'grid', gridTemplateColumns: 'var(--system-stats, repeat(3, 1fr))', gap: '0.5rem', marginBottom: '0.75rem' }}>
                       {[
                         { label: 'Activos', value: agentsSummary.active, color: 'var(--color-success)' },
                         { label: 'Desconectados', value: agentsSummary.disconnected, color: 'var(--color-danger)' },
                         { label: 'Nunca conectados', value: agentsSummary.never_connected, color: 'var(--color-surface-500)' },
                       ].map(s => (
-                        <div key={s.label} style={{ textAlign: 'center', padding: '0.5rem', background: 'rgba(15,23,42,0.4)', borderRadius: 8 }}>
-                          <div style={{ fontSize: '1.25rem', fontWeight: 700, color: s.color }}>{s.value}</div>
+                        <div key={s.label} style={{ textAlign: 'center', padding: '0.5rem', background: 'var(--panel-inset, rgba(15,23,42,0.4))', borderRadius: 8 }}>
+                          <div className="ns-value" style={{ fontSize: '1.25rem', fontWeight: 700, color: s.color }}>{s.value}</div>
                           <div style={{ fontSize: '0.65rem', color: 'var(--color-surface-500)' }}>{s.label}</div>
                         </div>
                       ))}
@@ -221,7 +224,7 @@ export function SystemHealth() {
 
                   {/* Recursos del SIEM (host del Indexer) */}
                   {wazuhRes && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                    <div data-refresh="wazuh.resources" style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
                       <MetricRow
                         icon={<Cpu size={14} />}
                         label="CPU host"
@@ -263,9 +266,9 @@ export function SystemHealth() {
                     Agentes activos · por vulnerabilidades
                   </p>
                   {agentRanking.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 200, overflowY: 'auto' }}>
+                    <div data-refresh="wazuh.agents.by-vulnerabilities" className="ns-results" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 200, overflowY: 'auto' }}>
                       {agentRanking.map(a => (
-                        <div key={a.agent_id ?? a.agent_name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.35rem 0.5rem', background: 'rgba(15,23,42,0.3)', borderRadius: 6 }}>
+                        <div key={a.agent_id ?? a.agent_name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.35rem 0.5rem', background: 'var(--panel-inset, rgba(15,23,42,0.3))', borderRadius: 6 }}>
                           <span style={{ fontSize: '0.76rem', color: 'var(--color-surface-200)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {a.agent_name}
                             {a.agent_id && (
@@ -298,7 +301,7 @@ export function SystemHealth() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.25rem' }}>
             {/* GLPI Health */}
             <div className="glass-card" style={{ padding: '1.5rem' }}>
-              <h3 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <h3 style={{ fontSize: 'var(--panel-title-size, 0.875rem)', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Package size={15} style={{ color: 'var(--color-brand-400)' }} />
                 GLPI Inventario
                 {glpiStatus && (
@@ -311,7 +314,7 @@ export function SystemHealth() {
               {glpiStatus ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   {/* Connection info */}
-                  <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(15,23,42,0.3)', borderRadius: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ padding: '0.5rem 0.75rem', background: 'var(--panel-inset, rgba(15,23,42,0.3))', borderRadius: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: '0.72rem', color: 'var(--color-surface-400)' }}>Estado</span>
                     <span style={{ fontSize: '0.72rem', color: glpiStatus.available ? 'var(--color-success)' : 'var(--color-danger)' }}>
                       ● {glpiStatus.message}
@@ -322,15 +325,15 @@ export function SystemHealth() {
                   {glpiStats ? (
                     <>
                       <p style={{ fontSize: '0.72rem', color: 'var(--color-surface-500)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Inventario de Activos</p>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.5rem' }}>
+                      <div data-refresh="glpi.assets.stats" style={{ display: 'grid', gridTemplateColumns: 'var(--system-stats, repeat(4, 1fr))', gap: '0.5rem' }}>
                         {[
                           { label: 'Total', value: glpiStats.total ?? 0, color: 'var(--color-brand-400)' },
                           { label: 'Activos', value: glpiStats.activo ?? 0, color: 'var(--color-success)' },
                           { label: 'Reparación', value: glpiStats.reparacion ?? 0, color: 'var(--color-warning)' },
                           { label: 'Retirados', value: glpiStats.retirado ?? 0, color: 'var(--color-surface-400)' },
                         ].map(s => (
-                          <div key={s.label} style={{ textAlign: 'center', padding: '0.5rem', background: 'rgba(15,23,42,0.4)', borderRadius: 8 }}>
-                            <div style={{ fontSize: '1.25rem', fontWeight: 700, color: s.color }}>{s.value}</div>
+                          <div key={s.label} style={{ textAlign: 'center', padding: '0.5rem', background: 'var(--panel-inset, rgba(15,23,42,0.4))', borderRadius: 8 }}>
+                            <div className="ns-value" style={{ fontSize: '1.25rem', fontWeight: 700, color: s.color }}>{s.value}</div>
                             <div style={{ fontSize: '0.65rem', color: 'var(--color-surface-500)' }}>{s.label}</div>
                           </div>
                         ))}
@@ -342,7 +345,7 @@ export function SystemHealth() {
 
                   {/* URL */}
                   {glpiStatus.url && (
-                    <div style={{ padding: '0.35rem 0.65rem', background: 'rgba(15,23,42,0.3)', borderRadius: 6 }}>
+                    <div style={{ padding: '0.35rem 0.65rem', background: 'var(--panel-inset, rgba(15,23,42,0.3))', borderRadius: 6 }}>
                       <span style={{ fontSize: '0.68rem', fontFamily: 'var(--font-mono)', color: 'var(--color-surface-500)' }}>
                         {glpiStatus.url}
                       </span>
@@ -356,8 +359,8 @@ export function SystemHealth() {
           </div>
 
           {/* Traffic Chart (full width) */}
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <h3 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1rem' }}>
+          <div data-refresh="mikrotik.interfaces.traffic" className="glass-card" style={{ padding: '1.25rem' }}>
+            <h3 style={{ fontSize: 'var(--panel-title-size, 0.875rem)', fontWeight: 600, color: 'var(--color-surface-200)', marginBottom: '1rem' }}>
               Trafico por Interfaz (KB/s)
             </h3>
             {trafficChartData.length > 0 ? (
@@ -369,8 +372,8 @@ export function SystemHealth() {
                     contentStyle={{ background: 'var(--color-surface-800)', border: '1px solid rgba(148,163,184,0.1)', borderRadius: 8 }}
                     formatter={(v: unknown) => [`${Number(v)} KB/s`]}
                   />
-                  <Bar dataKey="rx" fill="#6366f1" name="RX" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="tx" fill="#22c55e" name="TX" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="rx" fill="var(--chart-main, #6366f1)" name="RX" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="tx" fill="var(--chart-alt, #22c55e)" name="TX" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
@@ -409,6 +412,7 @@ function integrationStatusText({
 
 function IntegrationStatusCard({
   name,
+  source,
   icon,
   isLoading,
   isFetching,
@@ -419,6 +423,7 @@ function IntegrationStatusCard({
   onRetry,
 }: {
   name: string;
+  source: string;
   icon: React.ReactNode;
   isLoading: boolean;
   isFetching: boolean;
@@ -441,12 +446,13 @@ function IntegrationStatusCard({
 
   return (
     <div
+      data-refresh={source}
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: '0.7rem',
         padding: '0.75rem',
-        background: 'rgba(15,23,42,0.32)',
+        background: 'var(--panel-inset, rgba(15,23,42,0.32))',
         border: `1px solid ${statusColor}`,
         borderRadius: 8,
         minWidth: 0,
@@ -459,6 +465,7 @@ function IntegrationStatusCard({
           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-surface-100)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
         </div>
         <div
+          className="ns-value"
           title={label}
           style={{
             marginTop: 3,
@@ -495,10 +502,10 @@ function MetricRow({ icon, label, value, bar, barColor }: {
         <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem', color: 'var(--color-surface-400)' }}>
           {icon} {label}
         </span>
-        <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-surface-200)' }}>{value}</span>
+        <span className="ns-value" style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-surface-200)' }}>{value}</span>
       </div>
       <div style={{ height: 6, background: 'rgba(148,163,184,0.1)', borderRadius: 3, overflow: 'hidden' }}>
-        <div style={{ height: '100%', width: `${Math.min(bar, 100)}%`, background: barColor, borderRadius: 3, transition: 'width 0.3s' }} />
+        <div className="ns-meter" style={{ height: '100%', width: `${Math.min(bar, 100)}%`, background: barColor, borderRadius: 3, transition: 'width 0.3s' }} />
       </div>
     </div>
   );

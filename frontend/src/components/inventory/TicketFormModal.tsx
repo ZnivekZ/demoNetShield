@@ -2,6 +2,7 @@
  * TicketFormModal — Modal for creating a new GLPI ticket.
  * Optionally linked to a specific asset (asset_id).
  */
+import { ActionIllustration } from '../common/ActionIllustration';
 import { useState } from 'react';
 import { X, Ticket } from 'lucide-react';
 import { useCreateGlpiTicket } from '../../hooks/useGlpiTickets';
@@ -88,7 +89,7 @@ export function TicketFormModal({ assetId, assetName, onClose, onCreated }: Prop
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'var(--form-columns, 1fr 1fr)', gap: '0.75rem' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
                 <label style={{ fontSize: '0.72rem', color: 'var(--color-surface-400)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   Prioridad
@@ -134,6 +135,7 @@ export function TicketFormModal({ assetId, assetName, onClose, onCreated }: Prop
               />
             </div>
 
+            <ActionIllustration action="support" state={createTicket.isPending ? 'proceso' : error ? 'error' : undefined} />
             {error && (
               <div style={{ color: '#fca5a5', fontSize: '0.8rem', padding: '0.5rem 0.75rem', background: 'rgba(239,68,68,0.07)', borderRadius: 8 }}>
                 {error}

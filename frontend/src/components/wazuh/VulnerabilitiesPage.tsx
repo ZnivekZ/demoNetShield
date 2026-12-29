@@ -120,7 +120,7 @@ export function WazuhVulnerabilitiesPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div data-refresh="wazuh-ext.vulnerabilities wazuh-ext.active-cves" className="space-y-4">
       {/* ── Header ──────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -397,7 +397,7 @@ function VulnRow({ vuln }: { vuln: WazuhVulnerability }) {
   const shownDesc = expanded || !descLong ? desc : `${desc.slice(0, 240).trimEnd()}…`;
 
   return (
-    <div className="glass-card px-4 py-3 hover:border-amber-500/30 transition-colors wazuh-vuln-row">
+    <div className="ns-row glass-card px-4 py-3 hover:border-amber-500/30 transition-colors wazuh-vuln-row">
       {/* Línea 1: severidad · CVE · paquete · CVSS */}
       <div className="flex items-center gap-2.5 flex-wrap">
         <span className={`wazuh-sev-badge wazuh-sev-${vuln.severity} shrink-0`}>

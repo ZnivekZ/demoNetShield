@@ -46,7 +46,7 @@ export function AgentDetailPage() {
   }
 
   return (
-    <div className="wazuh-page">
+    <div data-refresh="wazuh-ext.agent" className="wazuh-page">
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <Link to="/wazuh/agents" className="btn btn-ghost" style={{ padding: '0.35rem 0.6rem' }}>
           <ChevronLeft size={14} /> Agentes
@@ -190,7 +190,7 @@ function InfoItem({ label, value }: { label: string; value: string }) {
       <div style={{ fontSize: '0.65rem', color: 'var(--color-surface-500)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
         {label}
       </div>
-      <div style={{ color: 'var(--color-surface-200)' }}>{value}</div>
+      <div className="ns-value" style={{ color: 'var(--color-surface-200)' }}>{value}</div>
     </div>
   );
 }

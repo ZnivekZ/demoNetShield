@@ -309,7 +309,7 @@ export default function MailPage() {
   })();
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-5 p-4 text-surface-100 sm:p-6">
+    <div data-refresh="mail" className="mx-auto max-w-[1600px] space-y-5 p-4 text-surface-100 sm:p-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

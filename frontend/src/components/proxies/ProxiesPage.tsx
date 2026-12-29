@@ -139,7 +139,7 @@ export default function ProxiesPage() {
     setSelectedProxyId(agentId); setSiteMode('proxy'); setTab('sites'); setDomain(null); setSearch('');
   }
 
-  return <div className="mx-auto max-w-[1600px] space-y-5 p-4 text-surface-100 sm:p-6">
+  return <div data-refresh="proxies.overview proxies.multi-site-ips proxies.site" className="mx-auto max-w-[1600px] space-y-5 p-4 text-surface-100 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><Globe2 className="text-cyan-400" size={24} /><h1 className="text-2xl font-bold">Proxies y sitios</h1></div><p className="mt-1 text-sm text-surface-400">Solicitudes registradas por Wazuh en los proxies con logs disponibles.</p></div>
       <div className="flex flex-wrap items-end gap-2"><label className="flex flex-col gap-1 text-xs text-surface-400">Período
         <select aria-label="Período" className="input text-sm" value={periodChoice} onChange={event => { setPeriodChoice(event.target.value); if (event.target.value !== 'custom') changePeriod(Number(event.target.value)); }}>

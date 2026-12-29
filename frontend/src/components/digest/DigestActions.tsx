@@ -30,7 +30,7 @@ export const DigestActions: React.FC<Props> = ({
         onClick={onGenerate}
         disabled={isGenerating}
         id="digest-generate-btn"
-        className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+        className="digest-generate flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
         style={{
           background: isGenerating
             ? 'var(--bg-tertiary, #111)'
@@ -54,7 +54,7 @@ export const DigestActions: React.FC<Props> = ({
 
       {lastGeneratedAt && (
         <div
-          className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs"
+          className="digest-last flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs"
           style={{
             background: 'var(--bg-secondary, #0a0a0a)',
             border: '1px solid var(--border-default, #1f1f1f)',

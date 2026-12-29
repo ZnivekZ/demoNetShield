@@ -1,3 +1,5 @@
+import { ActionIllustration } from '../common/ActionIllustration';
+import { mutationState, runState } from '../common/actionStatus';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Target, RefreshCw, Download } from 'lucide-react';
@@ -91,6 +93,9 @@ export default function MitreReportPanel({ onEdit }: { onEdit?: (markdown: strin
         {start.isPending ? 'Generando…' : 'Generar con estos datos'}
       </button>
     </div>}
+    {prepare.submittedAt > start.submittedAt && (prepare.isPending || prepare.isError || preview)
+      ? <ActionIllustration action="prepare" state={mutationState(prepare, !!prepare.data?.data)} />
+      : <ActionIllustration action="report" state={runState(start, latest, selectedId !== null ? selected : undefined)} />}
     {prepare.isError && <p role="alert" className="text-sm text-red-300">No se pudo preparar MITRE: {(prepare.error as Error).message}</p>}
 
     {(history.data?.data?.length || 0) > 1 && <div className="flex items-center gap-2 text-xs">

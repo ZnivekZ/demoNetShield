@@ -96,7 +96,7 @@ export function WazuhMitrePage() {
   const topTactics = stats?.top_mitre_tactics ?? [];
 
   return (
-    <div className="space-y-4">
+    <div data-refresh="wazuh-ext.mitre-matrix" className="space-y-4">
       {/* ── Header ──────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

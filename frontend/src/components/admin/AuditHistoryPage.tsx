@@ -356,7 +356,7 @@ export default function AuditHistoryPage() {
             )}
           </div>
         ) : (
-          <table className="data-table w-full">
+          <table data-refresh="audit-history" className="data-table w-full">
             <thead>
               <tr>
                 <th style={{ width: '155px' }}>Fecha / Hora</th>

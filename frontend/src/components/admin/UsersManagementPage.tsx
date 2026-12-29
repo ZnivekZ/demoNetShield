@@ -132,7 +132,7 @@ export default function UsersManagementPage() {
             <p style={{ color: 'var(--color-surface-400)' }}>No hay usuarios registrados</p>
           </div>
         ) : (
-          <table className="data-table w-full">
+          <table data-refresh="auth-users" className="data-table w-full">
             <thead>
               <tr>
                 <th>Usuario</th>

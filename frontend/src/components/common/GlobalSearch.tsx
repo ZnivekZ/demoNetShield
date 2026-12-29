@@ -3,6 +3,7 @@
  * Searches MikroTik ARP + Wazuh agents + recent alerts in a single query.
  * Displays results in a modal with quick-action buttons.
  */
+import { ActionIllustration } from './ActionIllustration';
 import { useEffect, useRef, useState } from 'react';
 import { Search, X, Wifi, Shield, AlertCircle, ShieldOff, Package } from 'lucide-react';
 import { useNetworkSearch } from '../../hooks/useNetworkSearch';
@@ -96,6 +97,9 @@ export function GlobalSearch({ onBlockIP }: GlobalSearchProps) {
             {isLoading ? <span className="loading-spinner" style={{ width: 14, height: 14 }} /> : 'Buscar'}
           </button>
         </div>
+
+        <ActionIllustration action="search"
+          state={isLoading ? 'proceso' : error ? 'error' : result ? 'exito' : undefined} />
 
         {/* Results */}
         {error && (

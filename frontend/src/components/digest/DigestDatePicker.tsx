@@ -53,8 +53,8 @@ export const DigestDatePicker: React.FC<Props> = ({
         className="w-full flex items-center gap-2.5 px-4 py-3 text-left text-sm transition-colors border-b border-surface-800/40"
         style={{
           background: selectedDate === null ? 'rgba(99,102,241,0.08)' : 'transparent',
-          borderLeft: selectedDate === null ? '3px solid #6366f1' : '3px solid transparent',
-          color: selectedDate === null ? '#818cf8' : 'var(--text-secondary, #a3a3a3)',
+          borderLeft: selectedDate === null ? '3px solid var(--bo-accent, #6366f1)' : '3px solid transparent',
+          color: selectedDate === null ? 'var(--bo-accent, #818cf8)' : 'var(--text-secondary, #a3a3a3)',
           fontWeight: selectedDate === null ? 700 : 400,
         }}
       >
@@ -100,7 +100,7 @@ export const DigestDatePicker: React.FC<Props> = ({
                   <p
                     className="text-xs"
                     style={{
-                      color: isSelected ? '#f1f5f9' : '#cbd5e1',
+                      color: isSelected ? 'var(--bo-accent, #f1f5f9)' : 'var(--bo-secondary, #cbd5e1)',
                       fontWeight: isSelected ? 700 : 400,
                     }}
                   >

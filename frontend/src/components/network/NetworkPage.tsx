@@ -129,7 +129,7 @@ function ARPTable({
         </div>
       </div>
       <div className="overflow-auto max-h-96 rounded-lg">
-        <table className="data-table">
+        <table data-refresh="arp-table" className="data-table">
           <thead>
             <tr>
               <th>IP</th>
@@ -273,7 +273,7 @@ function LabelsPanel({
         <h2 className="text-sm font-semibold text-surface-200 mb-4">
           Etiquetas ({labels.length})
         </h2>
-        <div className="space-y-2 max-h-96 overflow-y-auto">
+        <div data-refresh="labels" className="ns-results space-y-2 max-h-96 overflow-y-auto">
           {labels.map((l) => (
             <div
               key={l.id}
@@ -416,7 +416,7 @@ function GroupsPanel({
         <h2 className="text-sm font-semibold text-surface-200 mb-4">
           Grupos ({groups.length})
         </h2>
-        <div className="space-y-3 max-h-96 overflow-y-auto">
+        <div data-refresh="groups" className="ns-results space-y-3 max-h-96 overflow-y-auto">
           {groups.map((g) => (
             <div
               key={g.id}
@@ -548,7 +548,7 @@ function TopologyPanel() {
             <div className="flex justify-center py-8"><div className="loading-spinner" /></div>
           ) : (
             <div className="overflow-auto max-h-[28rem] rounded-lg">
-              <table className="data-table">
+              <table data-refresh="mikrotik-routes" className="data-table">
                 <thead>
                   <tr>
                     <th>Destino</th>
@@ -612,7 +612,7 @@ function TopologyPanel() {
             <div className="flex justify-center py-8"><div className="loading-spinner" /></div>
           ) : (
             <div className="overflow-auto max-h-[28rem] rounded-lg">
-              <table className="data-table">
+              <table data-refresh="mikrotik-addresses" className="data-table">
                 <thead>
                   <tr>
                     <th>Dirección</th>
@@ -673,7 +673,7 @@ function TopologyPanel() {
             <div className="flex justify-center py-8"><div className="loading-spinner" /></div>
           ) : (
             <div className="overflow-auto max-h-[28rem] rounded-lg">
-              <table className="data-table">
+              <table data-refresh="mikrotik-bridge-ports" className="data-table">
                 <thead>
                   <tr>
                     <th>Interfaz</th>

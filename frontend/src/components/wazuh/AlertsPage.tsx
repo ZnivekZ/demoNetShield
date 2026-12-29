@@ -213,7 +213,7 @@ export function WazuhAlertsPage() {
       )}
 
       {/* ── Alerts table ────────────────────────────────────────────── */}
-      <div className="glass-card overflow-hidden">
+      <div data-refresh="wazuh-ext.alerts" className="glass-card overflow-hidden">
         {isLoading ? (
           <div className="p-6 space-y-3">
             {[...Array(8)].map((_, i) => (
@@ -232,7 +232,7 @@ export function WazuhAlertsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
+            <table className="alerts-table w-full text-left">
               <thead>
                 <tr className="border-b border-surface-800/50 bg-surface-900/40">
                   {['Hora', 'Nivel', 'Descripción', 'Agente', 'Origen', 'Destino', 'Regla', 'Log'].map(h => (
@@ -295,7 +295,7 @@ function AlertRow({ alert }: { alert: WazuhAlert }) {
           </div>
         )}
       </td>
-      <td className="px-3 py-2.5 text-xs">
+      <td data-label="Agente" className="px-3 py-2.5 text-xs">
         <Link
           to={`/wazuh/agents/${encodeURIComponent(alert.agent_id)}`}
           className="text-cyan-400 hover:text-cyan-300 truncate max-w-[180px] inline-block"
@@ -305,13 +305,13 @@ function AlertRow({ alert }: { alert: WazuhAlert }) {
         </Link>
         <p className="text-[10px] text-surface-500 font-mono">{alert.agent_id}</p>
       </td>
-      <td className="px-3 py-2.5 text-xs text-surface-300 font-mono whitespace-nowrap">
+      <td data-label="Origen" className="px-3 py-2.5 text-xs text-surface-300 font-mono whitespace-nowrap">
         {alert.src_ip || '—'}
       </td>
-      <td className="px-3 py-2.5 text-xs text-surface-300 font-mono whitespace-nowrap">
+      <td data-label="Destino" className="px-3 py-2.5 text-xs text-surface-300 font-mono whitespace-nowrap">
         {alert.dst_ip || '—'}
       </td>
-      <td className="px-3 py-2.5 text-xs text-surface-500 font-mono">{alert.rule_id}</td>
+      <td data-label="Regla" className="px-3 py-2.5 text-xs text-surface-500 font-mono">{alert.rule_id}</td>
       <td className="px-3 py-2.5 text-xs max-w-[180px]">
         <div className="flex items-center gap-1">
           <p className="font-mono text-[10px] text-surface-500 truncate flex-1">
@@ -398,7 +398,7 @@ function Pagination({ page, totalPages, hasPrev, hasNext, total, pageSize, onPag
   const start = (page - 1) * pageSize + 1;
   const end = Math.min(page * pageSize, total);
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-t border-surface-800/40 bg-surface-900/20">
+    <div className="alerts-pagination flex items-center justify-between px-4 py-3 border-t border-surface-800/40 bg-surface-900/20">
       <p className="text-xs text-surface-400">
         Mostrando <span className="text-surface-200 font-medium">{start}-{end}</span> de{' '}
         <span className="text-surface-200 font-medium">{total.toLocaleString()}</span>

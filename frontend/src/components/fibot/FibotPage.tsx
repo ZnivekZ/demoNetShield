@@ -1,3 +1,5 @@
+import { ActionIllustration } from '../common/ActionIllustration';
+import { turnState } from '../common/actionStatus';
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -463,6 +465,7 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
   const [contextOpen, setContextOpen] = useState(false);
   const [apiOpen, setApiOpen] = useState(false);
   const [issue, setIssue] = useState('');
+  const [submitFailed, setSubmitFailed] = useState(false);
   const draftChat = useRef<number | null>(chat);
   const menuRef = useRef<HTMLDivElement>(null);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
@@ -526,6 +529,7 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
   const scopeBody = {agents:selected, mode:automatic ? mode : undefined};
   const active = last?.status === 'running';
   const isWorking = busy || active;
+  const face = isWorking ? 'proceso' : turns.isError || (submitFailed && issue) ? 'error' : turnState(last?.status);
   const canSend = !!config.data && !turns.isLoading && !saving && !(automatic && mode === 'manual' && !selected.length) && !isWorking && !dictating && !tooLong && (!!prompt.trim() || !!imageFiles.length) && quota.data?.configured !== false;
   useEffect(() => {
     if (!menuOpen) return;
@@ -557,7 +561,7 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
   const resumeId = useRef<{turn: number; id: string} | null>(null);
   const resume = async (turn: Turn) => {
     if (isWorking || !chat) return;
-    setBusy(true); setIssue('');
+    setBusy(true); setSubmitFailed(false); setIssue('');
     if (resumeId.current?.turn !== turn.id) resumeId.current = {turn: turn.id, id: requestId()};
     try {
       await api.post(base + '/chats/' + chat + '/turns/' + turn.id + '/resume',
@@ -565,12 +569,13 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
       await qc.invalidateQueries({queryKey: ['fibot-turns', chat]});
       resumeId.current = null;
     } catch (e) {
+      setSubmitFailed(true);
       setIssue(err(e));
     } finally {setBusy(false);}
   };
   const submit = async () => {
     if (!canSend) return;
-    setBusy(true); setIssue(''); setMenuOpen(false);
+    setBusy(true); setSubmitFailed(false); setIssue(''); setMenuOpen(false);
     const controller = new AbortController();
     submitAbortRef.current = controller;
     const id = pendingId ?? requestId(); setPendingId(id);
@@ -595,7 +600,7 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
       await Promise.all([qc.invalidateQueries({queryKey:['fibot-chats']}), qc.invalidateQueries({queryKey:['fibot-turns',dest]})]);
       selectChat(dest); setPrompt(''); setImageFiles([]); setPendingId(null);
     } catch(e) {
-      if (!axios.isCancel(e)) setIssue(err(e));
+      if (!axios.isCancel(e)) { setSubmitFailed(true); setIssue(err(e)); }
     } finally {
       if (submitAbortRef.current === controller) submitAbortRef.current = null;
       setBusy(false);
@@ -633,6 +638,7 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     }
   };
   return <main className="fb-chat"><header className="fb-chat-header"><div className="fb-chat-heading"><button className="fb-icon-button" aria-label={historyOpen ? 'Ocultar historial' : 'Mostrar historial'} aria-expanded={historyOpen} onClick={toggleHistory}><Menu size={19}/></button>
+    {(last || face) && <ActionIllustration action="fibot" state={face} />}
     <div className="fb-chat-title"><small>FIBOT / INVESTIGACIÓN</small><h2>{last ? 'Investigación' : 'Nueva investigación'}</h2></div>
     <button className="fb-icon-button fb-new-chat" aria-label="Nueva conversación" title="Nueva conversación" onClick={() => selectChat(null)}><Plus size={18}/></button></div>
     <div className="fb-header-controls">
@@ -664,7 +670,9 @@ function Conversation({chat, selectChat, review, toggleHistory, historyOpen}: {c
     {apiOpen && <ApiUsagePanel quota={quota.data}/>}</header>
     <div className="fb-messages">
       {agents.isError && <p role="status">Inventario de agentes de Wazuh inaccesible.</p>}{turns.isError && <p role="alert">{err(turns.error)}</p>}
-      {!list.length && !turns.isLoading && <p>{automatic ? 'Preguntá por la actividad general o nombrá un equipo para acotar la consulta.' : 'Preguntá sobre documentación o seleccioná agentes para consultar equipos.'}</p>}
+      {!list.length && !turns.isLoading && <p>
+        {!face && <ActionIllustration action="fibot" />}
+        {automatic ? 'Preguntá por la actividad general o nombrá un equipo para acotar la consulta.' : 'Preguntá sobre documentación o seleccioná agentes para consultar equipos.'}</p>}
       {list.map(t => <article key={t.id} id={'fb-turn-' + t.id} tabIndex={-1}><div className="fb-question"><small>{t.agents.length ? 'Agentes ' + t.agents.join(', ') : 'Sin alcance operativo'} · {localTime(t.created)}</small><strong>{t.prompt}</strong>{!!t.attachments?.length && <div className="flex flex-wrap gap-2 mt-2">{t.attachments.map(attachment => <SavedImage key={attachment.id} chat={chat!} attachment={attachment}/>)}</div>}</div>
         {t.scope_info && <ScopeDetail info={t.scope_info}/>}
         {t.investigation && <ResearchProgress plan={t.investigation} running={t.status === 'running'}/>}

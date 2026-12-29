@@ -79,10 +79,11 @@ export function ReportHistory({ onLoadReport }: ReportHistoryProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
       {/* Report list */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <div data-refresh="saved-reports" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
         {items.map(report => (
           <div
             key={report.id}
+            className="ns-row"
             style={{
               display: 'flex', alignItems: 'center', gap: '0.75rem',
               padding: '0.75rem 1rem', borderRadius: 10,

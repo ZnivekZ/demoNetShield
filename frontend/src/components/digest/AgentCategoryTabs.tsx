@@ -65,7 +65,7 @@ const OverrideModal: React.FC<OverrideModalProps> = ({ agent, onConfirm, onClose
               style={{
                 background: selected === cat ? 'rgba(99,102,241,0.12)' : 'var(--bg-primary, #000)',
                 border: selected === cat ? '2px solid #6366f1' : '1px solid var(--border-default, #1f1f1f)',
-                color: selected === cat ? '#818cf8' : '#cbd5e1',
+                color: selected === cat ? 'var(--bo-accent, #818cf8)' : 'var(--bo-secondary, #cbd5e1)',
                 fontWeight: selected === cat ? 700 : 400,
               }}
             >
@@ -123,8 +123,8 @@ export const AgentCategoryTabs: React.FC<Props> = ({ agentsByCategory, period, o
               onClick={() => setActiveTab(tab.key)}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs whitespace-nowrap transition-all"
               style={{
-                background: isActive ? '#1e40af' : 'transparent',
-                color: isActive ? '#fff' : 'var(--text-tertiary, #525252)',
+                background: isActive ? 'var(--bo-accent, #1e40af)' : 'transparent',
+                color: isActive ? 'var(--bo-inverse, #fff)' : 'var(--text-tertiary, #525252)',
                 fontWeight: isActive ? 700 : 400,
                 border: 'none',
               }}
@@ -135,7 +135,7 @@ export const AgentCategoryTabs: React.FC<Props> = ({ agentsByCategory, period, o
                   className="rounded-full px-2 py-px text-[10px]"
                   style={{
                     background: isActive ? 'rgba(255,255,255,0.2)' : 'var(--bg-tertiary, #111)',
-                    color: isActive ? '#fff' : 'var(--text-secondary, #a3a3a3)',
+                    color: isActive ? 'var(--bo-inverse, #fff)' : 'var(--text-secondary, #a3a3a3)',
                   }}
                 >
                   {count}

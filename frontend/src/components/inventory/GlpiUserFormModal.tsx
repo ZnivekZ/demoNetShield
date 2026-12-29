@@ -137,7 +137,7 @@ export function GlpiUserFormModal({ mode, user, onClose, onSaved }: GlpiUserForm
           )}
 
           {/* Nombre + Apellido */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'var(--form-columns, 1fr 1fr)', gap: '0.7rem' }}>
             <div className="form-group">
               <label className="form-label" htmlFor="glpi-user-firstname">Nombre *</label>
               <input
@@ -179,7 +179,7 @@ export function GlpiUserFormModal({ mode, user, onClose, onSaved }: GlpiUserForm
           </div>
 
           {/* Teléfono + Cargo */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'var(--form-columns, 1fr 1fr)', gap: '0.7rem' }}>
             <div className="form-group">
               <label className="form-label" htmlFor="glpi-user-phone">
                 <Phone size={12} style={{ marginRight: 4 }} />

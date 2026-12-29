@@ -1,0 +1,58 @@
+@keyframes bitacora-value {
+  from { opacity: .25; translate: 0 7px; }
+}
+@keyframes bitacora-row {
+  from { opacity: .32; translate: 0 5px; }
+}
+@keyframes bitacora-plot {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes bitacora-meter {
+  from { scale: .08 1; }
+}
+
+html:is([data-theme="bitacora-light"], [data-theme="bitacora-dark"]) .ns-page {
+  @media (prefers-reduced-motion: no-preference) {
+    --enter-ease: cubic-bezier(.2, .65, .25, 1);
+
+    /* Evitar que la entrada del contenedor desplace también sus datos. */
+    & :is(.system-health, .security-overview, .security-summary .stat-card).animate-fade-in-up {
+      animation: none;
+    }
+    & :is(.security-summary, .wazuh-summary, .health-stat-row, .agent-summary, .bl-stats) > :nth-child(2) { --value-delay: 55ms; }
+    & :is(.security-summary, .wazuh-summary, .health-stat-row, .agent-summary, .bl-stats) > :nth-child(3) { --value-delay: 110ms; }
+    & :is(.security-summary, .wazuh-summary, .health-stat-row, .agent-summary, .bl-stats) > :nth-child(n+4) { --value-delay: 165ms; }
+    & :is(.ns-value, .summary-number, .wazuh-kpi .text-xl, .agent-summary .text-lg, .health-stat-card__value,
+          .bl-stat span, .widget-stat, .text-2xl:not(h1, h2, [aria-hidden]), .text-lg.font-bold, .rep-score span, .fb-preview-stats strong) {
+      animation: bitacora-value 530ms var(--enter-ease) var(--value-delay, 0ms) backwards;
+    }
+
+    /* Acotar la cascada aunque la tabla tenga cientos de filas. */
+    & :is(tbody tr, .ns-results > div, .ns-row, .ticket-card, .location-card, .wazuh-table-row,
+          .fb-answer-content, .fb-result, .fb-source-card, .fb-library-card, .view-card, .rep-card):nth-child(-n+24) {
+      animation: bitacora-row 420ms var(--enter-ease) backwards;
+      &:nth-child(2) { animation-delay: 45ms; }
+      &:nth-child(3) { animation-delay: 90ms; }
+      &:nth-child(4) { animation-delay: 135ms; }
+      &:nth-child(n+5) { animation-delay: 180ms; }
+    }
+
+    /* Recharts ya anima barras y sectores. El recorte sólo afecta a la serie. */
+    & :is(.recharts-line, .recharts-area) {
+      animation: bitacora-plot 820ms ease-in-out backwards;
+    }
+    & .ns-meter {
+      transform-origin: left;
+      animation: bitacora-meter 660ms var(--enter-ease) backwards;
+    }
+    & :is(.btn, .btn-primary, .btn-secondary, .input, .input-sm, .glass-card) {
+      transition: color 160ms, background-color 160ms, border-color 160ms, box-shadow 160ms;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & :is(.animate-fade-in-up, .animate-pulse, .incident-card-critical, .animate-pulse-glow) { animation: none; }
+    & :is(.btn, .btn-primary, .btn-secondary, .input, .input-sm, .glass-card, .ns-meter) { transition: none !important; }
+  }
+}

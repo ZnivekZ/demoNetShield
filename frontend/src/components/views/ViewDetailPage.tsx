@@ -100,6 +100,7 @@ export default function ViewDetailPage() {
           {view.widgets.map(widget => (
             <div
               key={widget.id}
+              data-refresh={`widget.${widget.type}`}
               className="view-detail-widget glass-card"
               style={{ gridColumn: `span ${SIZE_GRID[widget.size] ?? '2'}` }}
             >

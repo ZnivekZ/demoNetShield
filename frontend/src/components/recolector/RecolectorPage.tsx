@@ -167,7 +167,7 @@ export default function RecolectorPage() {
     setPreviousPages([]);
   };
 
-  return <div className="min-w-0 space-y-5 pb-8">
+  return <div data-refresh="mikrotik-collected-logs" className="min-w-0 space-y-5 pb-8">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><div className="flex items-center gap-2"><Database className="h-6 w-6 text-brand-400"/><h1 className="text-2xl font-bold text-surface-100">Recolector</h1></div>
         <p className="mt-1 text-sm text-surface-400">Historial local de los logs que NetShield pudo leer del búfer de MikroTik.</p></div>

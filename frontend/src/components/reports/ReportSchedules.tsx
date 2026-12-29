@@ -259,7 +259,7 @@ export function ReportSchedules({ onReview }: { onReview: (preparationId: string
           <p style={{ fontSize: '0.72rem', marginTop: '0.2rem' }}>Creá una para preparar datos automáticamente.</p>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        <div data-refresh="report-schedules" className="ns-results" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           {schedules.map(schedule => (
             <div
               key={schedule.id}
@@ -338,11 +338,11 @@ export function ReportSchedules({ onReview }: { onReview: (preparationId: string
         </div>
       )}
       {triggerMutation.isError && <p role="alert" className="text-xs text-red-300">No se pudo preparar: {(triggerMutation.error as Error).message}</p>}
-      <div className="border-t border-surface-700 pt-3 space-y-2">
+      <div data-refresh="scheduled-preparations" className="border-t border-surface-700 pt-3 space-y-2">
         <h3 className="text-sm font-semibold text-surface-200">Preparaciones pendientes de revisión</h3>
         {pendingQuery.isError && <p className="text-xs text-red-300">No se pudieron cargar las preparaciones.</p>}
         {!pendingQuery.isLoading && pending.length === 0 && <p className="text-xs text-surface-400">No hay solicitudes pendientes.</p>}
-        {pending.map(item => <div key={item.preparation_id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-900/40 p-2">
+        {pending.map(item => <div key={item.preparation_id} className="ns-row flex items-center justify-between gap-2 rounded-lg bg-surface-900/40 p-2">
           <span className="text-xs text-surface-300">{item.schedule_name || 'Programación'} · {new Date(item.created_at).toLocaleString('es-AR')}</span>
           <button type="button" className="btn btn-primary" onClick={() => onReview(item.preparation_id)}>Revisar envío</button>
         </div>)}

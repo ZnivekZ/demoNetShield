@@ -73,7 +73,7 @@ export function RemoteCLI() {
 
   return (
     <div className="glass-card" style={{ padding: '1.5rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem' }}>
+      <div className="cli-heading" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem' }}>
         <Terminal size={16} style={{ color: 'var(--color-brand-400)' }} />
         <h3 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-surface-200)' }}>CLI Remota</h3>
         <div style={{ display: 'flex', gap: '0.4rem', marginLeft: 'auto' }}>
@@ -182,7 +182,7 @@ export function RemoteCLI() {
           </div>
 
           {wazuhAction === 'restart' && selectedAgent && (
-            <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.15)', borderRadius: 8, fontSize: '0.75rem', color: '#fca5a5' }}>
+            <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.15)', borderRadius: 8, fontSize: '0.75rem', color: 'var(--error-text, #fca5a5)' }}>
               ⚠ Reiniciar el agente interrumpirá temporalmente la monitorización.
             </div>
           )}
@@ -211,7 +211,7 @@ function CLIError({ error }: { error: unknown }) {
   if (!error) return null;
   const message = error instanceof Error ? error.message : String(error);
   return (
-    <div style={{ padding: '0.75rem', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 8, fontSize: '0.8rem', color: '#fca5a5', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+    <div style={{ padding: '0.75rem', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 8, fontSize: '0.8rem', color: 'var(--error-text, #fca5a5)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
       <AlertTriangle size={14} /> {message}
     </div>
   );

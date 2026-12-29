@@ -1,0 +1,85 @@
+html[data-theme="bitacora-light"]:has(.ns-console) .bo-art {
+  --grid:#b5cec3; --line:#457a71; --paper:#fbfefc; --wash:#e1eee8;
+  --side:#c0dbd0; --shade:#81ad9e; --shadow:#d1e3da; --signal:#00af8e;
+  --accent:#116b5f; --ok:#08755a; --failure:#b34635; --stopped:#5f6873;
+}
+
+html[data-theme="bitacora-dark"]:has(.ns-console) .bo-art {
+  --grid:#36554e; --line:#a4daca; --paper:#2d514a; --wash:#213f39;
+  --side:#16352f; --shade:#112722; --shadow:#10221f; --signal:#ffdf94;
+  --accent:#84d6c4; --ok:#8ce4bf; --failure:#ff9482; --stopped:#c1c9d2;
+}
+
+html:is([data-theme="bitacora-light"], [data-theme="bitacora-dark"]):has(.ns-console) {
+  & .bo-art {
+    --result:var(--accent);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:.75rem;
+    color:var(--result);
+    font-size:.8125rem;
+    line-height:1.4;
+    font-weight:500;
+    max-width:100%;
+    &[data-state="exito"] { --result:var(--ok); }
+    &[data-state="error"] { --result:var(--failure); }
+    &[data-state="cancelado"] { --result:var(--stopped); }
+    & svg { width:clamp(105px,12vw,158px); height:auto; flex:none; }
+    & :is(.bo-flow,.bo-blink) { display:none; }
+  }
+
+  & .fb-chat-heading .bo-art svg { width:clamp(52px,5vw,62px); stroke-width:2.4; }
+  & .fb-chat-heading .bo-stamp > :first-child { stroke-width:4; }
+  & .fb-chat-heading .bo-stamp > path:not(:first-child) { stroke-width:5; }
+  & .fb-messages .bo-art { margin:clamp(12px,6vh,60px) auto 16px; }
+  & .fb-messages .bo-art svg { width:clamp(110px,18vh,165px); }
+  & .fb-messages p:has(.bo-art) { text-align:center; color:var(--text-secondary); }
+  & .tickets-view > .bo-art { margin-block:.5rem; }
+  & .search-modal .bo-art { padding:.375rem .875rem; flex:none; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    & .bo-art:is([data-state="proceso"],[data-state="reposo"]) {
+      & :is(.bo-flow,.bo-blink) { display:inline; }
+      & .bo-move { animation:var(--name) var(--duration,3.6s) var(--timing,ease-in-out) infinite; }
+    }
+    & .bo-art .bo-flow { --name:bo-flow; offset-anchor:0 0; --timing:linear; }
+    & .bo-art .bo-blink { --name:bo-blink; --duration:3.2s; }
+    & .bo-art .bo-scan { --name:bo-scan; --duration:4s; }
+    & .bo-art .bo-feed { --name:bo-feed; --duration:4.2s; }
+    & .bo-art .bo-ticket { --name:bo-ticket; --duration:4.6s; }
+    & .bo-art .bo-look { --name:bo-look; --duration:6s; }
+    & .bo-art .bo-hoverbot { --name:bo-hoverbot; --duration:4.2s; }
+    & .bo-art .bo-spectrum { --name:bo-spectrum; --duration:1.6s; }
+    & .bo-art .bo-wheel { --name:bo-wheel; --duration:1.2s; --timing:linear; }
+    & .bo-art .bo-printing { --name:bo-printing; --duration:2.7s; }
+    & .bo-art .bo-eyelids { --name:bo-fibot-blink; --duration:5.4s; }
+    & .bo-art .bo-gaze { --name:bo-fibot-gaze; --duration:6.8s; }
+    & .bo-art .bo-stamp { animation:bo-stamp-in .38s ease-out; }
+  }
+}
+
+@keyframes bo-flow {
+  0% { offset-distance:0%; opacity:0; }
+  10%,89% { opacity:1; }
+  100% { offset-distance:100%; opacity:0; }
+}
+@keyframes bo-blink { 0%,45%,100% {opacity:.08} 65%,77% {opacity:1} }
+@keyframes bo-scan { 0%,100% {transform:translateY(-107px)} 50% {transform:translateY(-9px)} }
+@keyframes bo-feed { 0%,100% {transform:translateY(8px)} 36%,72% {transform:translateY(-9px)} }
+@keyframes bo-ticket { 0%,100% {opacity:0} 0% {transform:translate(-38px,37px)} 17%,61% {opacity:1} 77%,100% {transform:translate(91px,-31px);opacity:0} }
+@keyframes bo-look { 0%,100% {transform:translate(-52px,6px)} 35% {transform:translate(8px,-30px)} 67% {transform:translate(52px,9px)} }
+@keyframes bo-hoverbot { 50% {transform:translateY(-8px)} }
+@keyframes bo-spectrum { 0%,100% { transform:scaleY(.2); opacity:.68 } 50% { transform:scaleY(1); opacity:1 } }
+@keyframes bo-wheel { to {transform:rotate(360deg)} }
+@keyframes bo-printing { 0%,100% {transform:scaleY(.24)} 45%,80% {transform:scaleY(1)} }
+@keyframes bo-stamp-in { from {opacity:.25;transform:scale(.66)} 62% {transform:scale(1.055)} }
+@keyframes bo-fibot-blink {
+  0%, 63%, 68%, 100% { transform:scaleY(1); }
+  65% { transform:scaleY(.14); }
+}
+@keyframes bo-fibot-gaze {
+  0%, 24%, 79%, 100% { transform:translateX(0); }
+  30%, 47% { transform:translateX(-2px); }
+  53%, 72% { transform:translateX(1px); }
+}

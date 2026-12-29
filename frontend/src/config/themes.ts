@@ -1,9 +1,10 @@
 /**
  * NetShield Theme Configuration
- * Define los 6 temas disponibles y sus metadatos para el selector de UI.
+ * Temas disponibles en el Centro de Control.
  */
 
-export type ThemeId = 'dark' | 'light' | 'sepia' | 'navy' | 'purple' | 'arctic';
+export type ThemeId = 'dark' | 'light' | 'sepia' | 'navy' | 'purple' | 'arctic'
+  | 'bitacora-light' | 'bitacora-dark';
 
 export interface ThemeConfig {
   id: ThemeId;
@@ -56,6 +57,20 @@ export const THEMES: ThemeConfig[] = [
     description: 'Tonos cálidos para lectura',
     swatches: ['#f4ede4', '#ede4d8', '#8b5e3c'],
     isDark: false,
+  },
+  {
+    id: 'bitacora-light',
+    label: 'Bitácora Claro',
+    description: 'Bitácora operativa en gris claro y verde petróleo',
+    swatches: ['#f3f4f1', '#ffffff', '#17665e'],
+    isDark: false,
+  },
+  {
+    id: 'bitacora-dark',
+    label: 'Bitácora Oscuro',
+    description: 'Bitácora operativa en grafito y verde menta',
+    swatches: ['#151918', '#1d2221', '#70c5b5'],
+    isDark: true,
   },
 ];
 

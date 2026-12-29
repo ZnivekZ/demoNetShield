@@ -1,0 +1,105 @@
+/* El Layout autenticado habilita la paleta en la raíz para incluir los
+   diálogos que React monta fuera del panel. Las rutas públicas quedan fuera. */
+html[data-theme="bitacora-light"]:has(.ns-console) {
+  color-scheme: light;
+  --bg-primary: #f3f4f1;
+  --bg-sidebar: #fafbf9;
+  --bg-secondary: #fff;
+  --bg-tertiary: #eff3f1;
+  --bg-hover: #e6eeea;
+  --text-primary: #192321;
+  --text-secondary: #364a45;
+  --text-tertiary: #566763;
+  --text-inverse: #fff;
+  --border-default: #d7ddda;
+  --border-strong: #b5c3bf;
+  --accent-primary: #17665e;
+  --accent-hover: #10534c;
+  --accent-subtle: #e0efeb;
+  --color-success: #226a4c;
+  --color-warning: #925b10;
+  --color-danger: #b63434;
+  --color-info: #246680;
+
+  --chart-main: var(--accent-primary);
+  --chart-alt: #396695;
+  --chart-ochre: #946315;
+  --chart-lilac: #76588e;
+  --chart-sage: #527237;
+  --chart-rust: #a55035;
+  --chart-slate: #596b79;
+  --chart-rose: #a24069;
+  --chart-cyan: #187d91;
+  --chart-olive: #857f27;
+
+  --color-surface-200: #283c37;
+  --color-surface-500: #5c6d67;
+  --color-surface-600: #62746d;
+  --color-brand-500: #17665e;
+  --color-brand-600: #10534c;
+  --color-brand-700: #10443f;
+}
+
+html[data-theme="bitacora-dark"]:has(.ns-console) {
+  color-scheme: dark;
+  --bg-primary: #151918;
+  --bg-sidebar: #191e1d;
+  --bg-secondary: #1d2221;
+  --bg-tertiary: #242c2a;
+  --bg-hover: #2c3936;
+  --text-primary: #e5ebe8;
+  --text-secondary: #c4d1cd;
+  --text-tertiary: #a9b9b5;
+  --text-inverse: #112522;
+  --border-default: #343c39;
+  --border-strong: #485852;
+  --accent-primary: #70c5b5;
+  --accent-hover: #8cd6c8;
+  --accent-subtle: #223c37;
+  --color-success: #7ed3aa;
+  --color-warning: #deac5d;
+  --color-danger: #f08080;
+  --color-info: #83c6df;
+
+  --chart-main: var(--accent-primary);
+  --chart-alt: #8cb4ee;
+  --chart-ochre: #deac5d;
+  --chart-lilac: #c3a4df;
+  --chart-sage: #b0cc82;
+  --chart-rust: #ea9072;
+  --chart-slate: #98aab8;
+  --chart-rose: #e78eaf;
+  --chart-cyan: #76c7dd;
+  --chart-olive: #d2ca72;
+
+  --color-surface-200: #d4dfdb;
+  --color-surface-500: #99aba5;
+  --color-surface-600: #899e98;
+  --color-brand-500: #2a776b;
+  --color-brand-600: #216459;
+  --color-brand-700: #1c564d;
+}
+
+/* Equivalencias entre las variables de NetShield y las utilidades Tailwind. */
+html:is([data-theme="bitacora-light"], [data-theme="bitacora-dark"]):has(.ns-console) {
+  --glass-bg: var(--bg-secondary);
+  --glass-border: var(--border-default);
+  --color-surface-50: var(--text-primary);
+  --color-surface-100: var(--text-primary);
+  --color-surface-300: var(--text-secondary);
+  --color-surface-400: var(--text-tertiary);
+  --color-surface-700: var(--border-strong);
+  --color-surface-800: var(--border-default);
+  --color-surface-900: var(--bg-secondary);
+  --color-surface-950: var(--bg-primary);
+  --color-brand-50: var(--accent-subtle);
+  --color-brand-100: var(--accent-subtle);
+  --color-brand-200: var(--accent-hover);
+  --color-brand-300: var(--accent-hover);
+  --color-brand-400: var(--accent-primary);
+  --color-brand-800: #153f39;
+  --color-brand-900: #102f2b;
+  --color-severity-critical: var(--color-danger);
+  --color-severity-high: var(--color-warning);
+  --color-severity-info: var(--color-info);
+}

@@ -96,7 +96,7 @@ export function ConfigView() {
 
         {blacklist.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
-            <table className="data-table">
+            <table data-refresh="mikrotik.address-list" className="data-table">
               <thead><tr><th>IP</th><th>Lista</th><th>Timeout</th><th>Comentario</th></tr></thead>
               <tbody>
                 {blacklist.map(e => (

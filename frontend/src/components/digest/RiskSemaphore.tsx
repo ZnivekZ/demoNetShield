@@ -34,7 +34,8 @@ export const RiskSemaphore: React.FC<Props> = ({ level, score, reasoning, genera
 
   return (
     <div
-      className="glass-card flex items-center gap-6 relative overflow-hidden"
+      data-risk={level}
+      className="digest-risk glass-card flex items-center gap-6 relative overflow-hidden"
       style={{
         padding: '24px 28px',
         border: '1px solid var(--border-default, #1f1f1f)',
@@ -96,7 +97,7 @@ export const RiskSemaphore: React.FC<Props> = ({ level, score, reasoning, genera
       {/* Text block */}
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="flex items-baseline gap-3 flex-wrap">
-          <span className="text-3xl font-extrabold" style={{ color: cfg.color, letterSpacing: -0.5 }}>
+          <span className="text-3xl font-extrabold" style={{ color: 'var(--digest-risk, ' + cfg.color + ')', letterSpacing: -0.5 }}>
             {score}
             <span className="text-sm font-medium text-surface-400 ml-1">/100</span>
           </span>
@@ -104,7 +105,7 @@ export const RiskSemaphore: React.FC<Props> = ({ level, score, reasoning, genera
             className="text-xs font-bold tracking-widest rounded px-2.5 py-0.5"
             style={{
               background: `${cfg.color}15`,
-              color: cfg.color,
+              color: 'var(--digest-risk, ' + cfg.color + ')',
               border: `1px solid ${cfg.color}30`,
             }}
           >
@@ -114,7 +115,7 @@ export const RiskSemaphore: React.FC<Props> = ({ level, score, reasoning, genera
             <span
               className="text-xs font-semibold rounded px-2 py-0.5"
               style={{
-                background: '#f9731622', color: '#fb923c',
+                background: '#f9731622', color: 'var(--bo-warning, #fb923c)',
                 border: '1px solid #f9731644',
               }}
             >

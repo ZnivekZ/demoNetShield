@@ -18,6 +18,8 @@
  *   │  AiDiagnosticCard (full width)                      │
  *   └─────────────────────────────────────────────────────┘
  */
+import { ActionIllustration } from '../common/ActionIllustration';
+import { mutationState } from '../common/actionStatus';
 import React, { useState } from 'react';
 import { CalendarClock, BarChart2, Zap, Monitor, Bot, RefreshCw, AlertTriangle } from 'lucide-react';
 import {
@@ -197,7 +199,7 @@ export default function DigestPage() {
   const handleGenerate = () => generate.mutate(true);
 
   return (
-    <div className="space-y-6">
+    <div data-refresh="digest.delta digest.latest" className="space-y-6">
       {/* Page header — same pattern as WazuhDashboard */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -216,6 +218,8 @@ export default function DigestPage() {
           generationMethod={digest?.generation_method}
         />
       </div>
+
+      <ActionIllustration action="digest" state={mutationState(generate, !!generate.data?.success && !!generate.data.data)} />
 
       {/* Two-column layout: main + sidebar */}
       <div

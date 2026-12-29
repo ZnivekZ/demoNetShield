@@ -2,7 +2,8 @@
  * TicketsView — GLPI ticket management with Kanban board.
  * Tabs: Kanban (drag-drop columns) | Lista plana
  */
-import { useState } from 'react';
+import { ActionIllustration } from '../common/ActionIllustration';
+import { useEffect, useState } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 import { useGlpiTickets } from '../../hooks/useGlpiTickets';
 import { useQueryClient } from '@tanstack/react-query';
@@ -26,6 +27,12 @@ export function TicketsView() {
   const { data, isLoading } = useGlpiTickets({ limit: 100 });
 
   const tickets = data?.tickets ?? [];
+  const [created, setCreated] = useState(false);
+  useEffect(() => {
+    if (!created) return;
+    const timer = window.setTimeout(() => setCreated(false), 4500);
+    return () => window.clearTimeout(timer);
+  }, [created]);
   const kanban = data?.kanban ?? { pendiente: [], en_progreso: [], resuelto: [] };
 
   return (
@@ -65,13 +72,15 @@ export function TicketsView() {
           <button
             id="tickets-create-btn"
             className="btn btn-primary"
-            onClick={() => setShowCreateModal(true)}
+            onClick={() => { setCreated(false); setShowCreateModal(true); }}
             style={{ fontSize: '0.8rem' }}
           >
             <Plus size={14} /> Nuevo Ticket
           </button>
         </div>
       </div>
+
+      {created && <ActionIllustration action="support" state="exito" />}
 
       {/* Content */}
       {isLoading ? (
@@ -155,6 +164,7 @@ export function TicketsView() {
         <TicketFormModal
           onClose={() => setShowCreateModal(false)}
           onCreated={() => {
+            setCreated(true);
             setShowCreateModal(false);
             qc.invalidateQueries({ queryKey: ['glpi', 'tickets'] });
           }}

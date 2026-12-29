@@ -16,7 +16,7 @@ export default function GlobalActivityIndicator() {
   }, [active]);
 
   if (!active || !visible) return null;
-  return <div role="status" aria-live="polite" className="pointer-events-none fixed right-4 top-16 z-[60] flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-surface-900/95 px-3 py-2 text-xs font-medium text-surface-100 shadow-lg shadow-black/20 backdrop-blur sm:right-6">
+  return <div role="status" aria-live="polite" className="ns-activity pointer-events-none fixed right-4 top-16 z-[60] flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-surface-900/95 px-3 py-2 text-xs font-medium text-surface-100 shadow-lg shadow-black/20 backdrop-blur sm:right-6">
     <LoaderCircle size={16} className="animate-spin text-cyan-300" aria-hidden="true" />
     Procesando…
   </div>;

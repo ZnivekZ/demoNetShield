@@ -95,7 +95,7 @@ export function InventoryPage() {
       </div>
 
       {/* Tab Content */}
-      <div className="inventory-content">
+      <div className="inventory-content" data-refresh={activeTab === 'assignments' ? 'glpi.assets' : `glpi.${activeTab}`}>
         {activeTab === 'health' && <HealthView />}
         {activeTab === 'assets' && <AssetsView />}
         {activeTab === 'tickets' && <TicketsView />}

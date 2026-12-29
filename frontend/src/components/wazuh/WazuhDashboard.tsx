@@ -30,8 +30,7 @@ import {
 } from '../../hooks/useWazuhSummary';
 import { useWazuhStatsSummary } from '../../hooks/useWazuh';
 import { formatDateTime, severityClass } from '../utils/time';
-
-const PIE_COLORS = ['#6366f1', '#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16'];
+import { TACTIC_COLORS } from '../../config/tacticColors';
 
 export function WazuhDashboard() {
   const statsQ = useWazuhStatsSummary();
@@ -115,7 +114,7 @@ export function WazuhDashboard() {
       </div>
 
       {/* ── KPI row ───────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div data-refresh="wazuh-ext.stats-summary" className="wazuh-summary grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <KpiMini
           icon={<Activity className="w-4 h-4" />}
           label="Alertas 24h"
@@ -163,7 +162,7 @@ export function WazuhDashboard() {
       {/* ── Charts row ────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Timeline — 2 cols */}
-        <div className="glass-card p-5 lg:col-span-2">
+        <div data-refresh="wazuh.alerts.timeline" className="glass-card p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="font-semibold text-surface-100 text-sm">Timeline de alertas</h3>
@@ -180,8 +179,8 @@ export function WazuhDashboard() {
               <AreaChart data={timelineData} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="wazuh-tl-grad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-main, #06b6d4)" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="var(--chart-main, #06b6d4)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <XAxis dataKey="time" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
@@ -190,14 +189,14 @@ export function WazuhDashboard() {
                   contentStyle={{ background: '#1e293b', border: '1px solid #334155', borderRadius: 8, fontSize: 12 }}
                   labelStyle={{ color: '#94a3b8' }}
                 />
-                <Area type="monotone" dataKey="alertas" name="Alertas" stroke="#06b6d4" strokeWidth={2} fill="url(#wazuh-tl-grad)" />
+                <Area type="monotone" dataKey="alertas" name="Alertas" stroke="var(--chart-main, #06b6d4)" strokeWidth={2} fill="url(#wazuh-tl-grad)" />
               </AreaChart>
             </ResponsiveContainer>
           )}
         </div>
 
         {/* MITRE donut — 1 col */}
-        <div className="glass-card p-5">
+        <div data-refresh="wazuh.mitre.summary" className="glass-card p-5">
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="font-semibold text-surface-100 text-sm">Top técnicas MITRE</h3>
@@ -222,7 +221,7 @@ export function WazuhDashboard() {
                   strokeWidth={0}
                 >
                   {topTactics.map((_, i) => (
-                    <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                    <Cell key={i} fill={TACTIC_COLORS[i % TACTIC_COLORS.length]} />
                   ))}
                 </Pie>
                 <Tooltip
@@ -241,7 +240,7 @@ export function WazuhDashboard() {
       {/* ── Last critical + Top agents row ────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Last critical incident — 2 cols */}
-        <div className="glass-card p-5 lg:col-span-2">
+        <div data-refresh="wazuh.alerts.last-critical" className="glass-card p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-semibold text-surface-100 text-sm">Última alerta crítica</h3>
             <Link to="/wazuh/alerts?level_min=12" className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1">
@@ -284,7 +283,7 @@ export function WazuhDashboard() {
         </div>
 
         {/* Top agents — 1 col */}
-        <div className="glass-card p-5">
+        <div data-refresh="wazuh.agents.top" className="glass-card p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-semibold text-surface-100 text-sm">Top agentes</h3>
             <Link to="/wazuh/agents" className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1">
@@ -299,7 +298,7 @@ export function WazuhDashboard() {
                 <Link
                   key={`${a.agent_id}-${i}`}
                   to={`/wazuh/agents/${encodeURIComponent(a.agent_id)}`}
-                  className="flex items-center gap-2 p-2 -mx-2 rounded hover:bg-surface-800/40 transition-colors"
+                  className="ns-row flex items-center gap-2 p-2 -mx-2 rounded hover:bg-surface-800/40 transition-colors"
                 >
                   <span className="text-xs text-surface-600 w-4 shrink-0">{i + 1}.</span>
                   <div className="min-w-0 flex-1">
@@ -317,7 +316,7 @@ export function WazuhDashboard() {
       </div>
 
       {/* ── Recent alerts feed (compact) ─────────────────────────────── */}
-      <div className="glass-card overflow-hidden">
+      <div data-refresh="wazuh.alerts.recent" className="glass-card overflow-hidden">
         <div className="flex items-center justify-between p-4 border-b border-surface-800/40">
           <h3 className="font-semibold text-surface-100 text-sm">Alertas recientes (nivel ≥ 5)</h3>
           <Link to="/wazuh/alerts" className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1">

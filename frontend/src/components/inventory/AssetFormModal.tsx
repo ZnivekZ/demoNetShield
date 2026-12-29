@@ -91,7 +91,7 @@ export function AssetFormModal({ mode, asset, onClose, onSaved }: Props) {
               <input className="input" value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="ej: PC-Lab-001" />
             </FormField>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'var(--form-columns, 1fr 1fr)', gap: '0.75rem' }}>
               <FormField label="Serial">
                 <input className="input" value={form.serial ?? ''} onChange={(e) => setForm(f => ({ ...f, serial: e.target.value }))} placeholder="NúmeroSerial" />
               </FormField>
@@ -102,7 +102,7 @@ export function AssetFormModal({ mode, asset, onClose, onSaved }: Props) {
               </FormField>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'var(--form-columns, 1fr 1fr)', gap: '0.75rem' }}>
               <FormField label="IP">
                 <input className="input" value={form.ip ?? ''} onChange={(e) => setForm(f => ({ ...f, ip: e.target.value }))} placeholder="192.168.1.10" />
               </FormField>
@@ -111,7 +111,7 @@ export function AssetFormModal({ mode, asset, onClose, onSaved }: Props) {
               </FormField>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'var(--form-columns, 1fr 1fr)', gap: '0.75rem' }}>
               <FormField label="Sistema Operativo">
                 <input className="input" value={form.os ?? ''} onChange={(e) => setForm(f => ({ ...f, os: e.target.value }))} placeholder="Ubuntu 22.04" />
               </FormField>

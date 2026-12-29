@@ -16,6 +16,7 @@ export function LastIncidentCard({ alert, onBlockIP }: LastIncidentCardProps) {
 
   return (
     <div
+      data-refresh="wazuh.alerts.last-critical"
       className={`glass-card incident-card ${isCritical ? 'incident-card-critical' : ''} animate-fade-in-up`}
       style={{ padding: '1.25rem' }}
     >

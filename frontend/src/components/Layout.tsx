@@ -49,6 +49,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useBitacoraMotion } from '../hooks/useBitacoraMotion';
 import { GlobalSearch } from './common/GlobalSearch';
 import { NotificationPanel } from './security/NotificationPanel';
 import { TicketBell } from './tickets/TicketBell';
@@ -116,6 +117,7 @@ const navGroups = [
 ];
 
 export default function Layout() {
+  const pageRef = useBitacoraMotion();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -138,7 +140,7 @@ export default function Layout() {
   };
 
   return (
-    <div className="w-full min-h-screen">
+    <div className="ns-console w-full min-h-screen">
       <GlobalActivityIndicator />
       {/* Mobile overlay */}
       {sidebarOpen && (
@@ -155,8 +157,8 @@ export default function Layout() {
         } ${sidebarHidden ? 'lg:-translate-x-full' : 'lg:translate-x-0'}`}
       >
         {/* Logo */}
-        <div className="flex items-center gap-3 px-5 py-6">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center shadow-lg shadow-brand-500/20">
+        <div className="sidebar-brand flex items-center gap-3 px-5 py-6">
+          <div className="sidebar-mark w-9 h-9 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center shadow-lg shadow-brand-500/20">
             <Shield className="w-5 h-5 text-white" />
           </div>
           <div>
@@ -207,7 +209,7 @@ export default function Layout() {
         </nav>
 
         {/* Status indicator + User info */}
-        <div className="px-5 py-4 border-t border-surface-800/50">
+        <div className="sidebar-footer px-5 py-4 border-t border-surface-800/50">
           <div className="flex items-center gap-2 text-[0.7rem] text-surface-500">
             <Activity className="w-3.5 h-3.5 text-success" />
             <span>Sistema activo</span>
@@ -249,7 +251,7 @@ export default function Layout() {
       {/* Main Content */}
       <main className={`flex flex-col min-h-screen overflow-x-hidden transition-[margin] duration-300 ${sidebarHidden ? 'lg:ml-0' : 'lg:ml-64'}`}>
         {/* Top bar */}
-        <header className={`sticky top-0 z-30 flex items-center gap-4 px-6 py-3 bg-surface-950/80 backdrop-blur-xl border-b border-surface-800/30 transition-[padding] duration-300 ${sidebarHidden ? 'lg:pl-16' : ''}`}>
+        <header className={`ns-topbar sticky top-0 z-30 flex items-center gap-4 px-6 py-3 bg-surface-950/80 backdrop-blur-xl border-b border-surface-800/30 transition-[padding] duration-300 ${sidebarHidden ? 'lg:pl-16' : ''}`}>
           <button
             className="lg:hidden text-surface-400 hover:text-surface-100"
             onClick={() => setSidebarOpen(true)}
@@ -286,7 +288,7 @@ export default function Layout() {
         </header>
 
         {/* Page content */}
-        <div className="min-w-0 flex-1 p-6">
+        <div ref={pageRef} className="ns-page min-w-0 flex-1 p-6">
           <Outlet />
         </div>
       </main>

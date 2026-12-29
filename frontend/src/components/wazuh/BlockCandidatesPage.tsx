@@ -174,7 +174,7 @@ export default function BlockCandidatesPage() {
 
       {formMessage && <div role="status" className="text-sm bg-surface-900 border border-surface-700 rounded-lg p-3">{formMessage}</div>}
 
-      {tab === 'daily' && <div className="space-y-5">
+      {tab === 'daily' && <div data-refresh="candidates.daily" className="space-y-5">
         {viewMode === 'simple' && <div className="flex flex-wrap gap-2 items-center justify-between rounded-xl border border-surface-800 bg-surface-900 p-4 text-sm">
           <span>{config.data?.enabled ? 'Monitoreo automático activo' : 'Monitoreo automático pausado'} · {recentMinutes === null
             ? `${days.data?.find(item => item.day === day)?.count ?? daily.data?.length ?? '—'} IP observadas el ${day}`
@@ -228,7 +228,7 @@ export default function BlockCandidatesPage() {
         {config.data?.last_error && <p className="text-sm text-red-400">Último análisis falló: {config.data.last_error}</p>}
         {viewMode === 'detailed' && <>{Array.isArray(config.data?.last_run?.warnings) && (config.data.last_run.warnings as string[]).map(warning => <p key={warning} className="text-sm text-amber-300">{warning}</p>)}
         {recentMinutes === null && <div className="flex flex-wrap gap-2 text-xs">{days.data?.slice(0, 30).map(item => <button key={item.day} onClick={() => {setDay(item.day);setPage(1);}} className={`px-3 py-1.5 rounded-full border ${day === item.day ? 'border-brand-400 text-brand-300' : 'border-surface-700 text-surface-400'}`}>{item.day} · {item.count}</button>)}</div>}</>}
-        {viewMode === 'simple' && <div className="space-y-2" aria-label="IP observadas">
+        {viewMode === 'simple' && <div className="ns-results space-y-2" aria-label="IP observadas">
           {daily.data?.map(row => <div key={row.id} className="rounded-xl border border-surface-800 bg-surface-900 p-4 hover:border-brand-500">
             <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap items-center gap-3"><span className="font-mono font-semibold text-brand-300">{row.ip}</span><Link to={reputationPath(row.ip)} className="inline-flex items-center gap-1 rounded border border-brand-500 px-2 py-1 text-xs text-brand-300 hover:bg-brand-600 hover:text-white"><ShieldQuestion size={13} />Consulta reputación</Link></div><span className={`rounded px-2 py-1 text-xs ${statusStyle(row.status)}`}>{statusLabels[row.status] || row.status}</span></div>
             <p className="mt-2 text-sm text-surface-200">{simpleReason(row)}</p>

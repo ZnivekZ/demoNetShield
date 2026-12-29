@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@import "./styles/bitacora/palette.css";
+@import "./styles/bitacora/console.css";
+@import "./styles/bitacora/components.css";
+@import "./styles/bitacora/modules.css";
+@import "./styles/bitacora/motion.css";
+@import "./styles/bitacora/illustrations.css";
 
 /* ═══════════════════════════════════════════════════════════════
    NETSHIELD THEME SYSTEM

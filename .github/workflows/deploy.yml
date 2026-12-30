@@ -49,19 +49,43 @@ jobs:
           docker compose --env-file backend/.env --profile prod run --rm --no-deps backend python -m rag_database
 
       - name: Update application without stopping PostgreSQL
+        id: update_app
         run: |
-          if ! docker compose --env-file backend/.env --profile prod up -d --wait backend frontend; then
-            echo "Estado de los servicios:"
-            docker compose --env-file backend/.env --profile prod ps || true
-            echo "Últimos resultados del healthcheck del frontend:"
-            docker inspect --format '{{range .State.Health.Log}}{{println .Output}}{{end}}' netshield-frontend || true
-            echo "Últimos logs del frontend:"
-            docker logs --tail 80 netshield-frontend || true
-            exit 1
-          fi
+          docker compose --env-file backend/.env --profile prod up -d --wait --wait-timeout 300 backend frontend
 
       # 5. Verificar que los contenedores están corriendo
       - name: Verify deployment
+        id: verify_app
         run: |
-          docker compose --env-file backend/.env --profile prod exec -T backend python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=10)"
+          docker compose --env-file backend/.env --profile prod exec -T backend curl -fsS --noproxy '*' --max-time 8 http://127.0.0.1:8000/health
           docker compose --env-file backend/.env --profile prod ps
+
+      - name: Diagnose application startup
+        if: failure() && (steps.update_app.outcome == 'failure' || steps.verify_app.outcome == 'failure')
+        shell: bash
+        run: |
+          # ENV_FILE_CONTENT es un solo secreto. Ocultar también las credenciales individuales.
+          while IFS='=' read -r key value; do
+            if [[ "$key" =~ _(PASSWORD|SECRET|TOKEN|KEY|URL)$ ]]; then
+              value=${value%$'\r'}
+              value=${value#[\"\']}
+              value=${value%[\"\']}
+              if [[ -n "$value" ]]; then
+                printf '::add-mask::%s\n' "${value//%/%25}"
+              fi
+            fi
+          done < backend/.env
+          docker compose --env-file backend/.env --profile prod ps --all || true
+          for service in backend frontend; do
+            echo "::group::Diagnóstico de $service"
+            container=$(docker compose --env-file backend/.env --profile prod ps --all --quiet "$service") || container=
+            if [ -n "$container" ]; then
+              docker inspect --format 'Estado={{.State.Status}} Reinicios={{.RestartCount}} OOM={{.State.OOMKilled}} Error={{.State.Error}}
+          {{with index .State "Health"}}Salud={{.Status}}
+          {{range .Log}}{{.End}} exit={{.ExitCode}} {{println .Output}}{{else}}Sin chequeos registrados.{{end}}{{else}}Sin estado de salud.{{end}}' "$container" || true
+              docker logs --timestamps --tail 100 "$container" || true
+            else
+              echo "No se encontró el contenedor de $service."
+            fi
+            echo "::endgroup::"
+          done

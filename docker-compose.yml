@@ -70,12 +70,7 @@ services:
 
     restart: unless-stopped
 
-    healthcheck:
-      test: ["CMD", "curl", "-fs", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      start_period: 20s
-      retries: 3
+    # El healthcheck de /health se hereda de Dockerfile.backend.
 
     # Logging controlado para no llenar el disco en Proxmox
     logging:

@@ -26,6 +26,7 @@ from tenacity import (
 )
 
 from config import get_settings
+from services.package_inventory import PackageInventory
 
 logger = structlog.get_logger(__name__)
 
@@ -49,6 +50,7 @@ class WazuhService:
             return
         self._initialized = True
         self._settings = get_settings()
+        self._packages = PackageInventory(self._api_request, self._settings.wazuh_syscollector_interval_seconds)
         self._token: str | None = None
         self._token_lock = asyncio.Lock()
         self._client: httpx.AsyncClient | None = None
@@ -278,6 +280,8 @@ class WazuhService:
             "status": agent.get("status", ""),
             "os_name": os_data.get("name", ""),
             "os_version": os_data.get("version", ""),
+            "os_platform": os_data.get("platform", ""),
+            "os_arch": os_data.get("arch", ""),
             "manager": agent.get("manager", ""),
             "node_name": agent.get("node_name", ""),
             "group": agent.get("group", []),
@@ -918,6 +922,18 @@ class WazuhService:
             logger.warning("wazuh_get_agent_detail_failed", agent_id=agent_id, error=str(e))
             return {"id": agent_id, "error": "not_found"}
 
+    async def has_unique_agent_ip(self, agent_id: str, ip: str) -> bool:
+        """Request only the two possible matches needed to rule out an ambiguous IP."""
+        try:
+            result = await self._api_request("GET", "/agents", params={"q": f"ip={ip}", "limit": 2})
+            data = result["data"]
+            items = data["affected_items"]
+            return (not result.get("error") and not data.get("total_failed_items")
+                    and data["total_affected_items"] == 1 and len(items) == 1
+                    and items[0].get("id") == agent_id and items[0].get("ip") == ip)
+        except Exception:
+            return False
+
     async def get_agent_alerts(
         self, agent_id: str, limit: int = 25, level_min: int = 0
     ) -> list[dict]:
@@ -961,6 +977,10 @@ class WazuhService:
             logger.warning("wazuh_get_agent_syscheck_failed", agent_id=agent_id, error=str(e))
             return []
 
+    async def get_agent_packages(self, agent_id: str, *, refresh: bool = False) -> dict:
+        """Read only the package snapshot, without additional hardware queries."""
+        return await self._packages.get(agent_id, refresh=refresh)
+
     async def get_agent_syscollector(self, agent_id: str) -> dict:
         """
         [Wazuh API] Get hardware/software inventory (syscollector) for one agent.
@@ -995,20 +1015,7 @@ class WazuhService:
         except Exception as e:
             logger.warning("wazuh_syscollector_os_failed", agent_id=agent_id, error=str(e))
             result["os"] = None
-        try:
-            pkgs = await self._api_request(
-                "GET", f"/syscollector/{agent_id}/packages", params={"limit": 50}
-            )
-            pkgs_items = pkgs.get("data", {}).get("affected_items", [])
-            result["packages_count"] = len(pkgs_items)
-            result["packages"] = [
-                {"name": p.get("name", ""), "version": p.get("version", ""), "vendor": p.get("vendor", "")}
-                for p in pkgs_items[:50]
-            ]
-        except Exception as e:
-            logger.warning("wazuh_syscollector_packages_failed", agent_id=agent_id, error=str(e))
-            result["packages_count"] = 0
-            result["packages"] = []
+        result.update(await self.get_agent_packages(agent_id))
         return result
 
     async def get_agent_cve_usage_context(
@@ -1234,38 +1241,53 @@ class WazuhService:
         out: list[dict] = []
         scanned_at = ""
         total = 0
-        last_page_full = False
+        expected = None
+        received = 0
+        stamps = set()
+        incomplete = False
+        previous = None
         for offset in range(0, 5000, page_size):
             data = await self._api_request(
                 "GET", f"/syscollector/{agent_id}/ports",
                 params={"limit": page_size, "offset": offset},
             )
             body = data.get("data", {})
-            items = body.get("affected_items", [])
-            last_page_full = len(items) == page_size
-            total = int(body.get("total_affected_items", 0) or 0)
+            items = body.get("affected_items")
+            if (data.get("error") or body.get("total_failed_items") or body.get("failed_items")
+                    or not isinstance(items, list) or items == previous):
+                raise RuntimeError("Respuesta de puertos incompleta")
+            previous = items
+            total = int(body.get("total_affected_items", -1))
+            if expected is None:
+                expected = total
+            received += len(items)
+            incomplete |= total != expected or len(items) > page_size
             for p in items:
+                stamp = (p.get("scan") or {}).get("time") or p.get("scan_time") or ""
+                stamps.add(stamp)
+                scanned_at = max(scanned_at, stamp)
                 local = p.get("local") or {}
                 protocol = str(p.get("protocol") or "").lower()
                 state = str(p.get("state") or "").lower()
+                if not protocol or (protocol == "tcp" and not state):
+                    incomplete = True
                 # UDP listeners may have no state in the Syscollector response.
                 if state not in ("listening", "listen") and not (protocol == "udp" and not state):
                     continue
-                if not local.get("port"):
+                if not local.get("port") or not protocol or not local.get("ip"):
+                    incomplete = True
                     continue
-                scan_time = (p.get("scan") or {}).get("time") or ""
-                scanned_at = max(scanned_at, scan_time)
                 process = p.get("process") or ""
                 out.append({
                     "local_port": local.get("port"), "local_ip": local.get("ip", ""),
                     "protocol": protocol, "state": state or "listening",
                     "process": process.get("name", "") if isinstance(process, dict) else str(process),
-                    "scan_time": scan_time, "agent_id": agent_id,
+                    "scan_time": stamp, "agent_id": agent_id,
                 })
             if len(items) < page_size or (total and offset + len(items) >= total):
                 break
         return {"ports": out, "scanned_at": scanned_at,
-                "truncated": total > 5000 or (last_page_full and not total)}
+                "truncated": incomplete or received != expected or len(stamps) > 1}
 
     async def close(self) -> None:
         """Close the HTTP client."""

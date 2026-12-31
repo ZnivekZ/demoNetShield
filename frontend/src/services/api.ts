@@ -129,6 +129,7 @@ import type {
     WazuhVulnerabilitiesPagination,
     ActiveCveFilters,
     ActiveCveInventory,
+    CveInvestigation,
     WazuhMitreMatrix,
     WazuhStatsSummary,
   WazuhNodeResources,
@@ -141,6 +142,7 @@ import type {
   AgentCategory,
   DiagnosisRun,
   DiagnosisRunHistoryItem,
+  DiagnosisFinding, FindingEvent, FollowUpStatus, FindingVerification, RestartCheck,
   MitreReportRun,
   MitreReportHistoryItem,
   GroqUsageStatus,
@@ -528,6 +530,14 @@ export const wazuhApiExtended = {
     }
   },
 
+  investigateCve: async (cveId: string, signal: AbortSignal) => {
+    const res = await api.get<APIResponse<CveInvestigation>>(
+      `/wazuh/vulnerabilities/investigate/${encodeURIComponent(cveId)}`, { signal, timeout: 100_000 },
+    );
+    if (!res.data.data) throw new Error('No se pudo consultar la CVE.');
+    return res.data.data;
+  },
+
   getActiveCveInventory: async (filters: ActiveCveFilters): Promise<APIResponse<ActiveCveInventory>> => {
     try {
       const params: Record<string, string | number | boolean> = {
@@ -540,18 +550,22 @@ export const wazuhApiExtended = {
       if (filters.kev_only) params.kev_only = true;
       if (filters.include_usage === false) params.include_usage = false;
       return (await api.get<APIResponse<ActiveCveInventory>>('/wazuh/vulnerabilities/active', { params })).data;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && !axios.isAxiosError(error)) {
+        return { success: false, data: null, error: error.message };
+      }
       return notAvailableResponse<ActiveCveInventory>('getActiveCveInventory');
     }
   },
 
   /** Exporta las vulnerabilidades filtradas como CSV (blob). */
-  exportVulnerabilities: async (filters: WazuhVulnerabilitiesFilters): Promise<Blob> => {
+  exportVulnerabilities: async (filters: ActiveCveFilters): Promise<Blob> => {
     const params: Record<string, string> = {};
     if (filters.severity) params.severity = filters.severity;
     if (filters.agent_id) params.agent_id = filters.agent_id;
     if (filters.search) params.search = filters.search;
 
+    if (filters.kev_only) params.kev_only = 'true';
     const res = await api.get('/wazuh/vulnerabilities/export', { params, responseType: 'blob' });
     return res.data as Blob;
   },
@@ -630,7 +644,7 @@ export const wazuhApiExtended = {
           active_agents: summaryRes.data?.active ?? 0,
           total_agents: summaryRes.data?.total ?? 0,
           vulnerabilities_total: vulnRes.success ? (vulnPayload?.pagination?.total ?? null) : null,
-          vulnerabilities_critical: vulnPayload?.summary?.critical ?? 0,
+          vulnerabilities_critical: vulnPayload?.summary?.critical ?? null,
           top_mitre_tactics: topTactics,
         },
         error: null,
@@ -773,6 +787,7 @@ export const reportsApi = {
       ('/reports/prepare/scheduled').then(r => r.data),
 
   prepare: (params: {
+    scope?: PreparedReport['configuration']['scope'];
     prompt: string;
     audience: string;
     attached_documents?: string[];
@@ -785,8 +800,9 @@ export const reportsApi = {
     api.put<APIResponse<PreparedReport>>(`/reports/prepare/${id}/selection`,
       { selected_rows: selectedRows }).then(r => r.data),
 
-  generate: (preparationId: string) =>
-    api.post<APIResponse<ReportDraft>>('/reports/generate', { preparation_id: preparationId }).then(r => r.data),
+  generate: (preparationId: string, selectedRows: Record<string, number[]>) =>
+    api.post<APIResponse<ReportDraft>>('/reports/generate',
+      { preparation_id: preparationId, selected_rows: selectedRows }).then(r => r.data),
 
   exportPdf: (htmlContent: string, title: string, metadata: Record<string, string> = {}) =>
     api.post('/reports/export-pdf', {
@@ -1551,9 +1567,9 @@ export const digestApi = {
    * Trigger full digest generation (Wazuh data + CISA KEV + Groq/mock).
    * Returns cached version if today's digest already exists and force=false.
    */
-  generate: (force = false) =>
+  generate: (force = false, includeAi = false) =>
     api
-      .post<APIResponse<DigestResponse>>('/digest/generate', { force })
+      .post<APIResponse<DigestResponse>>('/digest/generate', { force, include_ai: includeAi }, { timeout: 180_000 })
       .then(r => r.data),
 
   /** Live delta metrics — no AI, no DB write, real-time Wazuh comparison. */
@@ -1582,7 +1598,20 @@ export const aiDiagnosisApi = {
   latest: () => api.get<APIResponse<DiagnosisRun | null>>('/ai-diagnosis/runs/latest').then(r => r.data),
   byId: (id: number) => api.get<APIResponse<DiagnosisRun>>(`/ai-diagnosis/runs/${id}`).then(r => r.data),
   history: () => api.get<APIResponse<DiagnosisRunHistoryItem[]>>('/ai-diagnosis/runs/history').then(r => r.data),
-  start: () => api.post<APIResponse<{ id: number; status: string }>>('/ai-diagnosis/runs').then(r => r.data),
+  start: (agentId: string | null) => api.post<APIResponse<{ id: number; status: string }>>(
+    '/ai-diagnosis/runs', { agent_id: agentId }).then(r => r.data),
+  findings: (runId: number, agentId: string) => api.get<APIResponse<DiagnosisFinding[]>>(
+    `/ai-diagnosis/runs/${runId}/agents/${encodeURIComponent(agentId)}/findings`).then(r => r.data.data ?? []),
+  findingHistory: (id: number) => api.get<APIResponse<FindingEvent[]>>(
+    `/ai-diagnosis/findings/${id}/history`).then(r => r.data.data ?? []),
+  verifications: (id: number) => api.get<APIResponse<FindingVerification[]>>(
+    `/ai-diagnosis/findings/${id}/verifications`).then(r => r.data.data ?? []),
+  verify: (id: number, restart: RestartCheck) => api.post<APIResponse<FindingVerification>>(
+    `/ai-diagnosis/findings/${id}/verify`, { restart }, { timeout: 90_000 }).then(r => r.data.data!),
+  trackPort: (runId: number, agentId: string, index: number) => api.post(
+    `/ai-diagnosis/runs/${runId}/agents/${encodeURIComponent(agentId)}/ports/${index}/track`),
+  followUp: (id: number, follow_up: FollowUpStatus, intervention_at: string | null) =>
+    api.patch(`/ai-diagnosis/findings/${id}`, { follow_up, intervention_at }),
   usage: () => api.get<APIResponse<GroqUsageStatus>>('/ai-diagnosis/groq-usage').then(r => r.data),
 };
 

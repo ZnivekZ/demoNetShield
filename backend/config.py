@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     wazuh_port: int = 55000
     wazuh_user: str = "wazuh"
     wazuh_password: str = ""
+    wazuh_syscollector_interval_seconds: int = Field(3600, ge=1)
+    wazuh_agent_contact_max_age_seconds: int = Field(1800, ge=1)
 
     # Wazuh Indexer (OpenSearch 7.10) — alerts + vulnerabilities live here.
     # Server API does NOT expose /alerts. Real alerts come from Indexer :9200.

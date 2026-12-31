@@ -85,7 +85,7 @@ const navGroups = [
     label: 'Herramientas',
     items: [
       { to: '/system', icon: Monitor, label: 'Sistema', end: false },
-      { to: '/reports', icon: FileText, label: 'Reportes', end: false },
+      { to: '/reports', icon: FileText, label: 'Centro de informes', end: false },
     ],
   },
   {
@@ -103,8 +103,8 @@ const navGroups = [
       { to: '/wazuh/vulnerabilities', icon: Bug, label: 'Vulnerabilidades', end: false },
       { to: '/wazuh/mitre', icon: Target, label: 'MITRE ATT&CK', end: false },
       { to: '/wazuh/candidates', icon: ShieldCheck, label: 'Candidatas (prueba)', end: false },
-      { to: '/digest', icon: CalendarClock, label: 'Daily Digest', end: true },
-      { to: '/ai-diagnosis', icon: Bot, label: 'Diagnóstico IA', end: true },
+      { to: '/digest', icon: CalendarClock, label: 'Resumen diario', end: true },
+      { to: '/ai-diagnosis', icon: Bot, label: 'Diagnóstico de equipos', end: true },
       { to: '/fibot', icon: Bot, label: 'Fibot', end: false },
     ],
   },

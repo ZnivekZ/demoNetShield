@@ -49,7 +49,7 @@ export const DigestActions: React.FC<Props> = ({
         }}
       >
         <RefreshCw className={`w-3.5 h-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
-        {isGenerating ? 'Generando…' : 'Regenerar ahora'}
+        {isGenerating ? 'Generando…' : lastGeneratedAt ? 'Regenerar resumen' : 'Generar resumen'}
       </button>
 
       {lastGeneratedAt && (
@@ -61,7 +61,7 @@ export const DigestActions: React.FC<Props> = ({
           }}
         >
           <Clock className="w-3 h-3 text-surface-500" />
-          <span className="text-surface-500">Última gen:</span>
+          <span className="text-surface-400">Generado</span>
           <span className="font-semibold text-surface-300">{timeAgo(lastGeneratedAt)}</span>
           {generationMethod && (
             <span

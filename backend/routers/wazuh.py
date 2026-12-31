@@ -21,10 +21,12 @@ from services.audit_service import log_action
 from schemas.common import APIResponse
 from schemas.wazuh import ActiveResponseRequest
 from services.wazuh_service import WazuhService, get_wazuh_service
-from services.active_cve_inventory import build_active_cve_inventory
+from config import get_settings
+from services.active_cve_inventory import select_active_cves
+from services.cve_investigation import investigate
 from services.cve_usage import classify_cve_usage, get_usage_contexts
-from services.cisa_kev_service import get_cisa_kev_service
-from services.wazuh_indexer import get_indexer_client
+from services.cisa_kev_service import REFRESH_HOURS, get_cisa_kev_service
+from services.wazuh_indexer import MAX_FETCH, get_indexer_client
 
 logger = structlog.get_logger(__name__)
 
@@ -434,10 +436,55 @@ async def get_vulnerabilities(
         return APIResponse.fail(f"Failed to fetch vulnerabilities: {str(e)}")
 
 
+async def _inventory_selection(agent_id: str | None, search: str | None, severity: str | None,
+                               kev_only: bool) -> dict:
+    try:
+        findings = await get_indexer_client().get_current_vulnerability_findings()
+    except Exception as exc:
+        logger.error("api_wazuh_active_cves_failed", error=str(exc))
+        raise RuntimeError("No se pudo consultar el inventario completo de Wazuh") from exc
+    checked_at = datetime.now(timezone.utc).isoformat()
+    kev = get_cisa_kev_service()
+    try:
+        if kev.is_loaded():
+            await kev.refresh()
+        else:
+            await kev.initialize()
+    except Exception as exc:
+        logger.warning("api_wazuh_active_cves_kev_failed", error=str(exc))
+    entries = kev.entries_by_cve() if kev.is_loaded() else None
+    selection = select_active_cves(findings, entries, agent_id=agent_id, search=search,
+                                   severity=severity, kev_only=kev_only)
+    agents = sorted({(f["agent_id"], f.get("agent_name") or f["agent_id"])
+                     for f in findings if f.get("agent_id")}, key=lambda a: (a[1].lower(), a[0]))
+    return {
+        **selection, "checked_at": checked_at,
+        "kev_available": entries is not None, "kev_updated_at": kev.last_updated() if hasattr(kev, "last_updated") else None,
+        "kev_max_age_seconds": REFRESH_HOURS * 3600,
+        "contact_max_age_seconds": get_settings().wazuh_agent_contact_max_age_seconds,
+        "agents": [{"id": key, "name": name} for key, name in agents],
+    }
+
+
+@router.get("/vulnerabilities/investigate/{cve_id}")
+async def investigate_cve(cve_id: str, service: WazuhService = Depends(get_service)) -> APIResponse:
+    """Inspect a public CVE against existing read-only Wazuh evidence."""
+    try:
+        from services.report_scope import remember_investigation
+        result = await investigate(cve_id, service, get_indexer_client())
+        remember_investigation(result)
+        return APIResponse.ok(result)
+    except ValueError as exc:
+        return APIResponse.fail(str(exc))
+    except Exception as exc:
+        logger.error("cve_investigation_failed", error=type(exc).__name__)
+        return APIResponse.fail("No se pudo completar la investigación de la CVE.")
+
+
 @router.get("/vulnerabilities/active")
 async def get_active_cve_inventory(
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(20, ge=1, le=200),
     severity: str | None = Query(None),
     search: str | None = Query(None),
     agent_id: str | None = Query(None),
@@ -447,52 +494,10 @@ async def get_active_cve_inventory(
 ) -> APIResponse:
     """Current Wazuh CVE inventory, grouped by ID and filterable by agent."""
     try:
-        findings = await get_indexer_client().get_current_vulnerability_findings()
-    except Exception as e:
-        logger.error("api_wazuh_active_cves_failed", error=str(e))
-        return APIResponse.fail("No se pudo consultar el estado actual de vulnerabilidades en Wazuh")
-
-    checked_at = datetime.now(timezone.utc).isoformat()
-    kev = get_cisa_kev_service()
-    try:
-        if kev.is_loaded():
-            await kev.refresh()
-        else:
-            await kev.initialize()
-    except Exception as e:
-        logger.warning("api_wazuh_active_cves_kev_failed", error=str(e))
-    kev_available = kev.is_loaded()
-    kev_entries = kev.entries_by_cve() if kev_available else None
-    items = build_active_cve_inventory(findings, kev_entries)
-    agents = sorted({
-        (evidence["agent_id"], evidence["agent_name"])
-        for row in items for evidence in row["agents"]
-        if evidence["agent_id"]
-    }, key=lambda agent: (agent[1].lower(), agent[0]))
-
-    if agent_id:
-        items = [row for row in items if any(e["agent_id"] == agent_id for e in row["agents"])]
-        items = [{**row, "agents": [e for e in row["agents"] if e["agent_id"] == agent_id], "agent_count": 1} for row in items]
-    if search:
-        needle = search.strip().lower()
-        items = [row for row in items if needle in row["cve_id"].lower()
-                 or needle in row["description"].lower()
-                 or any(needle in e["package_name"].lower() or needle in e["agent_name"].lower()
-                        or needle in e["agent_id"].lower()
-                        for e in row["agents"])]
-    if kev_only:
-        if not kev_available:
-            return APIResponse.fail("El catálogo CISA KEV no está disponible para aplicar este filtro")
-        items = [row for row in items if row["is_kev"]]
-
-    summary = {name: 0 for name in ("critical", "high", "medium", "low", "unknown")}
-    for row in items:
-        summary[row["severity"]] += 1
-    if severity:
-        if severity not in summary:
-            return APIResponse.fail("Filtro de severidad inválido")
-        items = [row for row in items if row["severity"] == severity]
-
+        selection = await _inventory_selection(agent_id, search, severity, kev_only)
+    except (RuntimeError, ValueError) as exc:
+        return APIResponse.fail(str(exc))
+    items = selection.pop("items")
     total = len(items)
     total_pages = max(1, (total + page_size - 1) // page_size)
     page = min(page, total_pages)
@@ -504,8 +509,7 @@ async def get_active_cve_inventory(
         for entry in evidence:
             entry.update(classify_cve_usage(entry, contexts.get(entry["agent_id"])))
     return APIResponse.ok({
-        "items": page_items,
-        "summary": summary,
+        **selection, "items": page_items,
         "pagination": {
             "page": page,
             "page_size": page_size,
@@ -514,9 +518,6 @@ async def get_active_cve_inventory(
             "has_next": page < total_pages,
             "has_prev": page > 1,
         },
-        "checked_at": checked_at,
-        "kev_available": kev_available,
-        "agents": [{"id": id_, "name": name} for id_, name in agents],
     })
 
 
@@ -526,31 +527,17 @@ async def export_vulnerabilities(
     search: str | None = Query(None),
     agent_id: str | None = Query(None),
     fmt: str = Query("csv", alias="format", pattern="^(csv)$"),
-    service: WazuhService = Depends(get_service),
+    kev_only: bool = False,
 ) -> Response:
-    """Export the filtered vulnerability rows shown by the last branch UI."""
+    """One CSV row per package in the same filtered active inventory as the UI."""
     try:
-        from services.wazuh_indexer import MAX_FETCH
-
-        page_size = 500
-        first = await service.get_vulnerabilities_page(
-            agent_id=agent_id, severity=severity, search=search,
-            page=1, page_size=page_size,
-        )
-        total = first["total"]
-        if total > MAX_FETCH:
+        selection = await _inventory_selection(agent_id, search, severity, kev_only)
+        items = selection["items"]
+        if selection["finding_count"] > MAX_FETCH:
             return Response(
-                content=json.dumps({"success": False, "error": f"La exportación supera el límite de {MAX_FETCH} filas; acotá los filtros."}),
-                media_type="application/json",
-                status_code=413,
+                content=json.dumps({"success": False, "error": f"La exportación supera {MAX_FETCH} filas. Acotá los filtros."}),
+                media_type="application/json", status_code=413,
             )
-        items = list(first["items"])
-        for page in range(2, (total + page_size - 1) // page_size + 1):
-            result = await service.get_vulnerabilities_page(
-                agent_id=agent_id, severity=severity, search=search,
-                page=page, page_size=page_size,
-            )
-            items.extend(result["items"])
 
         def safe_cell(value: object) -> str:
             text = "" if value is None else str(value)
@@ -560,21 +547,23 @@ async def export_vulnerabilities(
         writer = csv.writer(buf, delimiter=";", quoting=csv.QUOTE_MINIMAL)
         writer.writerow([
             "CVE", "Severidad", "CVSS", "Paquete", "Version",
-            "Equipo", "Agente ID", "Titulo", "Detectada",
+            "Equipo", "Agente ID", "Titulo", "Detectada", "CISA KEV", "Consulta UTC",
         ])
-        for v in items:
-            writer.writerow([safe_cell(value) for value in (
-                v.get("cve_id"), v.get("severity"), v.get("cvss_score"),
-                v.get("package_name"), v.get("package_version"),
-                v.get("agent_name"), v.get("agent_id"),
-                " ".join(str(v.get("title") or "").split()), v.get("detected_at"),
-            )])
+        for row in items:
+            for evidence in row["agents"]:
+                writer.writerow([safe_cell(value) for value in (
+                    row["cve_id"], evidence["severity"], evidence["cvss_score"],
+                    evidence["package_name"], evidence["package_version"],
+                    evidence["agent_name"], evidence["agent_id"],
+                    " ".join(row["description"][:200].split()), evidence["detected_at"],
+                    {True: "Sí", False: "No", None: "Sin datos"}[row["is_kev"]], selection["checked_at"],
+                )])
 
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         tag = f"agente-{agent_id}" if agent_id and agent_id.isalnum() else "todos"
         filename = f"vulnerabilidades_{tag}_{stamp}.csv"
 
-        logger.info("api_vulns_exported", rows=len(items), agent=agent_id or "todos")
+        logger.info("api_vulns_exported", rows=selection["finding_count"], agent=agent_id or "todos")
         return Response(
             content=buf.getvalue().encode("utf-8-sig"),
             media_type="text/csv; charset=utf-8",

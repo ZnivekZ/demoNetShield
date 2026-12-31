@@ -90,9 +90,17 @@ export function useWazuhVulnerabilities(filters: WazuhVulnerabilitiesFilters) {
 export function useActiveCveInventory(filters: ActiveCveFilters) {
   return useQuery({
     queryKey: ['wazuh-ext', 'active-cves', filters],
-    queryFn: () => wazuhApiExtended.getActiveCveInventory(filters),
+    queryFn: async () => {
+      const result = await wazuhApiExtended.getActiveCveInventory(filters);
+      if (!result.success || !result.data) {
+        throw new Error(result.error && result.error !== 'no_disponible'
+          ? result.error : 'No se pudo consultar el inventario de Wazuh.');
+      }
+      return result.data;
+    },
+    retry: false,
+    staleTime: 30_000,
     refetchInterval: 120_000,
-    select: r => r.data,
   });
 }
 

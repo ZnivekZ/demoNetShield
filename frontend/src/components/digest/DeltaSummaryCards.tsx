@@ -105,12 +105,12 @@ function buildDetail(key: CardKey, delta: DigestDelta, agents: DigestAgent[]): C
     const examples = (delta.new_cves_today ?? []).slice(0, 3);
     return {
       title: 'CVE en inventario',
-      intro: 'CVE vigentes por agente al generar el Digest; las detecciones de la ventana se muestran aparte.',
+      intro: 'CVE vigentes por agente al generar el resumen; las detecciones de la ventana se muestran aparte.',
       facts: [delta.current_cves_available
         ? `${delta.current_cves_total ?? 0} pares agente/CVE en inventario`
         : 'Inventario CVE no disponible',
         delta.cves_period_available ? `${delta.total_cves_today} par${delta.total_cves_today === 1 ? '' : 'es'} agente/CVE detectado${delta.total_cves_today === 1 ? '' : 's'} en la ventana` : 'Detecciones de la ventana sin datos',
-        ...(delta.previous_cves_total != null ? [`${delta.previous_cves_total} en el Digest anterior`] : [])],
+        ...(delta.previous_cves_total != null ? [`${delta.previous_cves_total} en el resumen anterior`] : [])],
       items: examples.map(item => ({
         title: textValue(item.cve_id, 'CVE sin ID'),
         meta: [textValue(item.agent_name, ''), textValue(item.package_name, '')].filter(Boolean).join(' · ') || undefined,
@@ -126,7 +126,7 @@ function buildDetail(key: CardKey, delta: DigestDelta, agents: DigestAgent[]): C
     const disconnected = agents.filter(agent => String(agent.status).toLowerCase() === 'disconnected');
     return {
       title: 'Estado de agentes',
-      intro: 'Estado consultado al generar el Digest; no es una comparación de 24 horas.',
+      intro: 'Estado consultado al generar el resumen; no es una comparación de 24 horas.',
       facts: [`${delta.agents_active} activo${delta.agents_active === 1 ? '' : 's'}`, `${delta.agents_disconnected} desconectado${delta.agents_disconnected === 1 ? '' : 's'}`],
       items: disconnected.slice(0, 4).map(agent => ({ title: agent.agent_name, meta: `Agente ${agent.agent_id}`, badge: 'Desconectado' })),
       empty: delta.agents_disconnected > 0
@@ -232,25 +232,27 @@ export const DeltaSummaryCards: React.FC<Props> = ({ delta, agentsByCategory, ge
   return (
     <div>
       <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' }}>
+        {delta.alerts_available !== false && <>
         <MetricCard title="Alertas totales" today={delta.alerts_today} yesterday={delta.alerts_yesterday}
           delta={delta.alerts_delta} deltaPercent={delta.alerts_delta_percent} icon="🔔" accentColor="#6366f1"
           selected={active === 'alerts'} onClick={() => open('alerts')} />
         <MetricCard title="Alertas críticas" today={delta.critical_today} yesterday={delta.critical_yesterday}
           delta={delta.critical_delta} icon="🚨" accentColor="#ef4444"
           selected={active === 'critical'} onClick={() => open('critical')} />
+        </>}
         <MetricCard title="CVE en inventario" today={delta.current_cves_available ? delta.current_cves_total ?? 0 : 'Sin datos'}
           icon="🐛" accentColor="#f59e0b" note={delta.cves_period_available ? `${delta.total_cves_today} detección${delta.total_cves_today === 1 ? '' : 'es'} en la ventana` : 'Detecciones sin datos'}
           selected={active === 'cves'} onClick={() => open('cves')} />
-        <MetricCard title="Agentes activos" today={delta.agents_active}
+        {delta.agents_available !== false && <MetricCard title="Agentes activos" today={delta.agents_active}
           icon="🖥️" accentColor="#22c55e" note={`${delta.agents_disconnected} desconectado${delta.agents_disconnected === 1 ? '' : 's'} · foto al generar`}
-          selected={active === 'agents'} onClick={() => open('agents')} />
-        <MetricCard title="Top táctica MITRE" today={delta.top_tactic ?? '—'}
-          icon="🎯" accentColor="#8b5cf6" note={`${delta.new_techniques_today?.length ?? 0} técnicas nuevas vs ayer`}
-          selected={active === 'mitre'} onClick={() => open('mitre')} />
-        <MetricCard title="Vigencia de escaneos" today={staleCount > 0 ? `${staleCount} atrasados` : 'Sin atrasos'}
+          selected={active === 'agents'} onClick={() => open('agents')} />}
+        {delta.alerts_available !== false && <MetricCard title="Top táctica MITRE" today={delta.top_tactic ?? '—'}
+          icon="🎯" accentColor="#8b5cf6" note={delta.alerts_sampled ? 'Calculado sobre una muestra' : `${delta.new_techniques_today?.length ?? 0} técnicas nuevas vs ayer`}
+          selected={active === 'mitre'} onClick={() => open('mitre')} />}
+        {delta.agents_available !== false && <MetricCard title="Vigencia de escaneos" today={staleCount > 0 ? `${staleCount} atrasados` : 'Sin atrasos'}
           icon={staleCount > 0 || missingScanDates > 0 ? '⚠️' : '✅'} accentColor={staleCount > 0 || missingScanDates > 0 ? '#f97316' : '#22c55e'}
           note={missingScanDates > 0 ? `${missingScanDates} sin fechas completas` : 'Umbral: 48 horas'}
-          selected={active === 'scans'} onClick={() => open('scans')} />
+          selected={active === 'scans'} onClick={() => open('scans')} />}
       </div>
 
       {detail && (
@@ -266,7 +268,7 @@ export const DeltaSummaryCards: React.FC<Props> = ({ delta, agentsByCategory, ge
           </div>
           <p className="text-[11px] text-surface-500 mt-2">
             {detail.isSnapshot
-              ? `Foto al generar el Digest${generatedAt ? `: ${formatTime(generatedAt)} (Argentina)` : ''}`
+              ? `Foto al generar el resumen${generatedAt ? `: ${formatTime(generatedAt)} (Argentina)` : ''}`
               : `Hoy: ${formatTime(delta.period_start)} → ${formatTime(delta.period_end)} · Ayer: ${formatTime(delta.yesterday_start)} → ${formatTime(delta.yesterday_end)} (Argentina)`}
           </p>
           <div className="flex flex-wrap gap-2 mt-3">

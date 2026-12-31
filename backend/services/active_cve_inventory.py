@@ -91,3 +91,36 @@ def build_active_cve_inventory(
             row["cve_id"],
         ),
     )
+
+
+def select_active_cves(findings: list[dict], kev_entries: dict | None, *, agent_id: str | None,
+                       search: str | None, severity: str | None, kev_only: bool) -> dict:
+    """Shared filter semantics for paged inventory, totals and the CSV."""
+    if kev_only and kev_entries is None:
+        raise ValueError("El catálogo CISA KEV no está disponible para aplicar este filtro")
+    if severity and severity not in _SEVERITY_RANK:
+        raise ValueError("Filtro de severidad inválido")
+
+    needle = (search or "").strip().casefold()
+    # Restrict the evidence first, so a match on one package or host does not
+    # leak other hosts into the totals, severity aggregation or export.
+    def matches(finding: dict) -> bool:
+        if agent_id and str(finding.get("agent_id") or "") != agent_id:
+            return False
+        return not needle or any(needle in str(finding.get(key) or "").casefold() for key in (
+            "cve_id", "description", "title", "package_name", "package_version", "agent_name", "agent_id",
+        ))
+
+    rows = build_active_cve_inventory([f for f in findings if matches(f)], kev_entries)
+    if kev_only:
+        rows = [row for row in rows if row["is_kev"]]
+    summary = dict.fromkeys(_SEVERITY_RANK, 0)
+    for row in rows:
+        summary[row["severity"]] += 1
+    if severity:
+        rows = [row for row in rows if row["severity"] == severity]
+    return {
+        "items": rows, "summary": summary,
+        "agent_count": len({e["agent_id"] or e["agent_name"] for row in rows for e in row["agents"]}),
+        "finding_count": sum(len(row["agents"]) for row in rows),
+    }

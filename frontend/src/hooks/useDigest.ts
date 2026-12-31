@@ -27,8 +27,7 @@ export function useDigestHistory(limit = 30) {
   return useQuery({
     queryKey: DIGEST_KEYS.history(limit),
     queryFn:  () => digestApi.getHistory(limit).then(r => {
-      const data = (r as any)?.data;
-      return Array.isArray(data) ? data : (Array.isArray(r) ? r : []);
+      return r.data ?? [];
     }),
     staleTime: 300_000,
   });
@@ -71,10 +70,14 @@ export function useDigestCisaKev() {
 export function useDigestGenerate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (force = false) => digestApi.generate(force),
-    onSuccess: () => {
-      // Invalidate all digest queries so UI refreshes
-      qc.invalidateQueries({ queryKey: ['digest'] });
+    mutationFn: (includeAi: boolean) => digestApi.generate(true, includeAi),
+    onSuccess: ({ data }) => {
+      if (data) {
+        qc.setQueryData(DIGEST_KEYS.latest, data);
+        qc.setQueryData(DIGEST_KEYS.byDate(data.date), data);
+      }
+      qc.invalidateQueries({ queryKey: ['digest', 'history'] });
+      qc.invalidateQueries({ queryKey: DIGEST_KEYS.delta });
     },
   });
 }

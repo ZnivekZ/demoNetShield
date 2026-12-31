@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 
 from database import Base
 
@@ -21,11 +21,56 @@ class AiDiagnosisRun(Base):
     status = Column(String(20), nullable=False, default="running", index=True)
     started_at = Column(DateTime, nullable=False, default=utc_now)
     finished_at = Column(DateTime, nullable=True)
+    target_agent_id = Column(String(32), nullable=True)
     total_agents = Column(Integer, nullable=False, default=0)
     processed_agents = Column(Integer, nullable=False, default=0)
     snapshot_json = Column(Text, nullable=False, default="{}")
     reports_json = Column(Text, nullable=False, default="[]")
     error = Column(Text, nullable=True)
+
+
+class SecurityFinding(Base):
+    __tablename__ = "security_findings"
+    __table_args__ = (UniqueConstraint("agent_id", "kind", "component"),)
+
+    id = Column(Integer, primary_key=True)
+    agent_id = Column(String(32), nullable=False, index=True)
+    kind = Column(String(32), nullable=False)
+    component = Column(Text, nullable=False)
+    first_seen = Column(DateTime, nullable=False)
+    last_seen = Column(DateTime, nullable=False)
+    last_run_id = Column(Integer, ForeignKey("ai_diagnosis_runs.id"), nullable=False)
+    priority = Column(String(16), nullable=False)
+    follow_up = Column(String(24), nullable=False, default="pending")
+    intervention_at = Column(DateTime)
+    observation = Column(String(24), nullable=False, default="observed")
+    reappearances = Column(Integer, nullable=False, default=0)
+
+
+class FindingEvent(Base):
+    """Immutable evidence per run. Manual updates have no run_id."""
+    __tablename__ = "security_finding_events"
+    __table_args__ = (UniqueConstraint("finding_id", "run_id"),)
+
+    id = Column(Integer, primary_key=True)
+    finding_id = Column(Integer, ForeignKey("security_findings.id"), nullable=False, index=True)
+    run_id = Column(Integer, ForeignKey("ai_diagnosis_runs.id"), index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    event = Column(String(24), nullable=False)
+    details = Column(JSON, nullable=False)
+
+
+class FindingVerification(Base):
+    """Point-in-time checks. A manual change or new observation supersedes the result."""
+    __tablename__ = "finding_verifications"
+
+    id = Column(Integer, primary_key=True)
+    finding_id = Column(Integer, ForeignKey("security_findings.id"), nullable=False, index=True)
+    run_id = Column(Integer, ForeignKey("ai_diagnosis_runs.id"), nullable=False)
+    intervention_at = Column(DateTime)
+    checked_at = Column(DateTime, nullable=False, default=utc_now)
+    status = Column(String(24), nullable=False)
+    evidence = Column(JSON, nullable=False)
 
 
 class GroqUsage(Base):

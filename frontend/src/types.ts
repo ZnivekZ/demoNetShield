@@ -183,7 +183,69 @@ export interface CurrentCveFinding {
   usage_checked_at?: string | null;
 }
 
+export type FollowUpStatus = 'pending' | 'in_review' | 'awaiting_check';
+export type FindingObservation = 'first' | 'observed' | 'reappeared' | 'not_reported' | 'unknown';
+
+export interface FindingEvent {
+  at: string;
+  event: FindingObservation | 'follow_up';
+  run_id: number | null;
+  versions: string[];
+  follow_up: FollowUpStatus | null;
+  intervention_at: string | null;
+}
+
+export type VerificationStatus = 'corrected' | 'partial' | 'persists' | 'waiting' | 'insufficient';
+export type RestartCheck = 'unknown' | 'not_required' | 'confirmed';
+export interface FindingVerification {
+  id: number;
+  run_id: number;
+  current: boolean;
+  reused?: boolean;
+  status: VerificationStatus;
+  summary: string;
+  checked_at: string;
+  intervention_at: string | null;
+  reference_at: string;
+  observed_at: string;
+  scanned_at?: string | null;
+  kernel_scanned_at?: string | null;
+  contact_at?: string | null;
+  source_url?: string;
+  rule: string;
+  before: string[];
+  after: string[];
+  pending: string[];
+}
+
+export interface DiagnosisFinding {
+  id: number;
+  kind: 'cve' | 'alert' | 'nat' | 'coverage' | 'port';
+  verification_status?: VerificationStatus | null;
+  component: string | string[];
+  first_seen: string;
+  last_seen: string;
+  follow_up: FollowUpStatus;
+  intervention_at: string | null;
+  reappearances: number;
+  event: FindingObservation;
+  details: {
+    title?: string;
+    priority?: 'high' | 'review';
+    cve_id?: string;
+    evidence?: string[];
+    explanation?: string;
+    interpretation?: string;
+    citation?: string;
+    observed_at?: string;
+    steps?: string[];
+    checks?: string[];
+    links?: { kind: string; url: string }[];
+  };
+}
+
 export interface DiagnosisRun {
+  target_agent_id?: string | null;
   id: number;
   status: 'running' | 'completed' | 'failed';
   started_at: string;
@@ -195,6 +257,7 @@ export interface DiagnosisRun {
 }
 
 export interface DiagnosisRunHistoryItem {
+  target_agent_id?: string | null;
   id: number;
   status: 'running' | 'completed' | 'failed';
   started_at: string;
@@ -203,6 +266,7 @@ export interface DiagnosisRunHistoryItem {
 }
 
 export interface AgentDiagnosis {
+  finding_summary?: { count: number; reason: string; next: string };
   agent_id: string;
   name: string;
   status: DiagnosisStatus;
@@ -219,6 +283,8 @@ export interface AgentDiagnosis {
   ai_error: string | null;
   payload_prepared: Record<string, unknown> | null;
   snapshot: {
+    observed_at?: string;
+    contact_current?: boolean;
     ip: string | null;
     os: string;
     wazuh_status: string;
@@ -434,6 +500,17 @@ export interface IPGroup {
 
 /* ── Report Types ───────────────────────────────────────────── */
 
+export interface ReportScope {
+  kind: 'agent' | 'finding' | 'inventory' | 'investigation' | 'digest' | 'trend';
+  agent_id?: string;
+  cve_id?: string;
+  run_id?: number;
+  finding_id?: number;
+  at?: string;
+  status?: string;
+  search?: string;
+}
+
 export interface ReportDraft {
   html_content: string;
   title: string;
@@ -465,7 +542,7 @@ export interface PreparedReport {
   created_at: string;
   model: string;
   configured: boolean;
-  configuration: { prompt: string; audience: string; data_sources: string[];
+  configuration: { scope?: ReportScope | null; prompt: string; audience: string; data_sources: string[];
     date_range?: { from_date: string; to_date: string } | null; attached_documents?: string[];
     schedule_id?: number; schedule_name?: string };
   request: {
@@ -795,7 +872,14 @@ export interface WazuhSyscollectorInfo {
     version?: string;
     architecture?: string;
   };
-  packages_count?: number;
+  packages_count?: number | null;
+  packages_received: number;
+  packages_expected: number | null;
+  packages_checked_at: string;
+  packages_scanned_at: string | null;
+  packages_max_age_seconds: number;
+  packages_status: 'current' | 'partial' | 'unavailable' | 'stale' | 'unknown';
+  packages_error: string | null;
   packages?: Array<{ name: string; version: string; vendor: string }>;
 }
 
@@ -871,7 +955,44 @@ export interface ActiveCveInventory {
   pagination: WazuhVulnerabilitiesPagination['pagination'];
   checked_at: string;
   kev_available: boolean;
+  kev_updated_at: string | null;
+  kev_max_age_seconds: number;
+  contact_max_age_seconds: number;
+  agent_count: number;
+  finding_count: number;
   agents: Array<{ id: string; name: string }>;
+}
+
+export type InvestigationStatus = 'detected' | 'potential' | 'unaffected' | 'unknown';
+
+export interface CveInvestigation {
+  cve_id: string;
+  checked_at: string;
+  description?: string | null;
+  published?: string | null;
+  severity?: string | null;
+  score?: number | null;
+  products: string[];
+  action?: string | null;
+  advisories: string[];
+  sources: Array<{
+    name: string; url: string; status: 'found' | 'missing' | 'unavailable' | 'rejected';
+    checked_at: string | null; updated_at: string | null;
+  }>;
+  index_available: boolean;
+  agents_available: boolean;
+  warnings: string[];
+  counts: Record<InvestigationStatus, number>;
+  agents: Array<{
+    agent_id: string; name: string; os: string; last_contact: string | null; scanned_at: string | null;
+    status: InvestigationStatus; coverage: 'observed' | 'rule' | 'unknown';
+    reason: string; warnings: string[];
+    evidence: Array<{
+      package: string | null; version: string | null; arch: string | null;
+      condition: string; fixed: string | null; source: string; status: InvestigationStatus;
+      detected_at: string | null;
+    }>;
+  }>;
 }
 
 export interface ActiveCveFilters {
@@ -914,7 +1035,7 @@ export interface WazuhStatsSummary {
   active_agents: number;
   total_agents: number;
   vulnerabilities_total: number | null;
-  vulnerabilities_critical: number;
+  vulnerabilities_critical: number | null;
   top_mitre_tactics: { tactic_id: string; tactic_name: string; count: number }[];
   not_available?: boolean;
 }
@@ -2474,7 +2595,37 @@ export interface AgentScanStatus {
   is_stale:            boolean;
 }
 
+export type DailyGroup = 'new' | 'worse' | 'improved' | 'pending' | 'verified';
+export interface DailyAction {
+  agent_id: string;
+  name: string;
+  kind: string;
+  reason: string;
+  step: string;
+  severity: string;
+  kev: boolean;
+  exposed: boolean;
+  age_hours: number | null;
+  origin: 'inventory' | 'period' | 'case' | 'verification';
+  at: string | null;
+  cve_id: string | null;
+  finding_id: number | null;
+  run_id: number | null;
+}
+
 export interface DigestDelta {
+  summary?: {
+    actions: DailyAction[];
+    warnings: string[];
+    previous_at: string | null;
+    comparison_start: string | null;
+    groups: Record<DailyGroup, { count: number; items: DailyAction[] }>;
+  };
+  ai_requested?: boolean;
+  alerts_available?: boolean;
+  agents_available?: boolean;
+  incidents_available?: boolean;
+  alerts_sampled?: boolean;
   period_start:         string;
   period_end:           string;
   yesterday_start:      string;
@@ -2584,6 +2735,8 @@ export interface DigestResponse {
 }
 
 export interface DigestHistoryItem {
+  incomplete?: boolean;
+  alerts_available?: boolean;
   id:                number;
   date:              string;
   risk_level:        DigestRiskLevel;

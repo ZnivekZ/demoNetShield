@@ -432,8 +432,24 @@ class WazuhIndexerClient:
         """Get alerts with rule.level >= 12 (critical severity in Wazuh)."""
         return await self.get_alerts(limit=limit, level_min=12)
 
+    async def get_digest_window(self, start: str, end: str) -> dict:
+        """Exact period totals. Keep only a bounded sample for per-rule details."""
+        raw = await self._search_raw(
+            "wazuh-alerts-4.x-*", query={"range": {"@timestamp": {"gte": start, "lt": end}}},
+            size=500, sort=[{"rule.level": {"order": "desc"}}, {"@timestamp": {"order": "desc"}}],
+            aggs={"critical": {"filter": {"range": {"rule.level": {"gte": 12}}}}})
+        total = raw.get("hits", {}).get("total")
+        if (not raw or raw.get("timed_out") or raw.get("_shards", {}).get("failed")
+                or raw.get("_shards", {}).get("total") == 0 or total is None
+                or (isinstance(total, dict) and total.get("relation") != "eq")):
+            raise RuntimeError("Ventana de alertas incompleta")
+        count = total["value"] if isinstance(total, dict) else total
+        items = [self._normalize_alert(h["_source"]) for h in raw["hits"]["hits"]]
+        return {"total": count, "critical": raw["aggregations"]["critical"]["doc_count"],
+                "items": items, "truncated": len(items) < count}
+
     async def get_agent_alert_summary(self, agent_id: str, time_from: str,
-                                      time_to: str) -> dict[str, Any]:
+                                      time_to: str, *, rule_id: str | None = None) -> dict[str, Any]:
         """Count all matching alerts, with bounded rule details for diagnosis."""
         if not self.is_configured() or self._breaker.is_open():
             raise RuntimeError("Wazuh Indexer no disponible para resumir alertas")
@@ -459,6 +475,8 @@ class WazuhIndexerClient:
                               }},
             },
         }
+        if rule_id:
+            query["query"]["bool"]["filter"].append({"term": {"rule.id": rule_id}})
         async with self._get_request_lock():
             try:
                 response = await asyncio.wait_for(
@@ -467,7 +485,9 @@ class WazuhIndexerClient:
                 )
                 response.raise_for_status()
                 data = response.json()
-                if data.get("timed_out") or (data.get("_shards") or {}).get("failed", 0):
+                if (data.get("timed_out") or (data.get("_shards") or {}).get("failed", 0)
+                        or (data.get("_shards") or {}).get("total") == 0
+                        or "total" not in (data.get("hits") or {}) or "max_level" not in (data.get("aggregations") or {})):
                     raise RuntimeError("Wazuh Indexer devolvió agregación parcial")
                 aggs = data.get("aggregations") or {}
                 total = data.get("hits", {}).get("total", {})
@@ -925,7 +945,8 @@ class WazuhIndexerClient:
 
     # ── Vulnerabilities ────────────────────────────────────────
 
-    async def get_current_vulnerability_findings(self) -> list[dict[str, Any]]:
+    async def get_current_vulnerability_findings(self, *, cve_id: str | None = None,
+                                                 agent_id: str | None = None) -> list[dict[str, Any]]:
         """Read current vulnerability inventory, excluding explicit non-active states.
 
         Wazuh inventory documents commonly omit vulnerability.status; that field
@@ -936,6 +957,8 @@ class WazuhIndexerClient:
         if not self.is_configured() or self._breaker.is_open():
             raise RuntimeError("Wazuh Indexer no disponible para verificar CISA KEV")
 
+        filters = [{"term": {key: value}} for key, value in
+                   (("vulnerability.id", cve_id), ("agent.id", agent_id)) if value]
         findings: list[dict[str, Any]] = []
         scroll_id: str | None = None
         async with self._get_request_lock():
@@ -947,8 +970,9 @@ class WazuhIndexerClient:
                         params={"scroll": "1m"},
                         json={
                             "size": 500,
+                            "track_total_hits": True,
                             "sort": ["_doc"],
-                            "query": {"match_all": {}},
+                            "query": {"bool": {"filter": filters}} if filters else {"match_all": {}},
                             "_source": ["vulnerability", "agent", "package"],
                         },
                     ),
@@ -957,15 +981,28 @@ class WazuhIndexerClient:
                 response.raise_for_status()
                 data = response.json()
 
+                total = (data.get("hits") or {}).get("total")
+                expected = total.get("value") if isinstance(total, dict) else total
+                received = 0
                 while True:
-                    if data.get("timed_out") or (data.get("_shards") or {}).get("failed", 0):
-                        raise RuntimeError("Wazuh Indexer devolvió resultados parciales")
                     scroll_id = data.get("_scroll_id") or scroll_id
-                    hits = data.get("hits", {}).get("hits", [])
+                    shards = data.get("_shards") or {}
+                    hits = (data.get("hits") or {}).get("hits")
+                    if (data.get("timed_out") or shards.get("failed") or shards.get("total") == 0
+                            or not isinstance(hits, list)):
+                        raise RuntimeError("Wazuh Indexer devolvió resultados parciales o sin índice")
                     if not hits:
+                        if not received and expected is None and not shards.get("total"):
+                            raise RuntimeError("Wazuh Indexer no informó el estado del inventario")
+                        if expected is not None and received != expected:
+                            raise RuntimeError("Wazuh Indexer interrumpió la consulta de vulnerabilidades")
                         break
+                    received += len(hits)
                     for hit in hits:
-                        raw = hit.get("_source", {})
+                        raw = hit.get("_source") or {}
+                        agent = raw.get("agent") or {}
+                        if not (raw.get("vulnerability") or {}).get("id") or not (agent.get("id") or agent.get("name")):
+                            raise RuntimeError("Registro de vulnerabilidad incompleto")
                         status = str((raw.get("vulnerability") or {}).get("status") or "").strip().lower()
                         if status not in ("", "active"):
                             continue
@@ -1243,6 +1280,7 @@ class WazuhIndexerClient:
             "package_name": package.get("name", ""),
             "package_version": package.get("version", ""),
             "package_arch": package.get("architecture", ""),
+            "package_format": package.get("type") or package.get("format") or "",
             "agent_id": a.get("id", ""),
             "agent_name": a.get("name", ""),
             "agent_ip": a.get("ip", ""),
@@ -1338,15 +1376,20 @@ async def _get_transient_incidents(
     within the window (or marked as unrecovered if none found).
     """
     must: list[dict[str, Any]] = [
-        {"range": {"@timestamp": {"gte": time_from, "lte": time_to}}},
+        {"range": {"@timestamp": {"gte": time_from, "lt": time_to}}},
         {"terms": {"rule.id": ["504", "505"]}},
     ]
-    hits = await self._search(
+    raw = await self._search_raw(
         "wazuh-alerts-4.x-*",
         query={"bool": {"must": must}},
         size=500,
         sort=[{"@timestamp": {"order": "asc"}}],
     )
+    total = raw.get("hits", {}).get("total")
+    hits = [h["_source"] for h in raw.get("hits", {}).get("hits", [])]
+    if (raw.get("timed_out") or raw.get("_shards", {}).get("failed") or raw.get("_shards", {}).get("total") == 0
+            or (total.get("value") if isinstance(total, dict) else total) != len(hits)):
+        raise RuntimeError("Ventana de desconexiones incompleta")
 
     from collections import defaultdict
     from datetime import datetime

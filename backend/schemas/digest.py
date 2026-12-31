@@ -56,6 +56,12 @@ class AgentAlertDetail(BaseModel):
     source_ips: list[str] = Field(default_factory=list)
 
 class DigestDelta(BaseModel):
+    summary: dict | None = None
+    coverage_gaps: list[str] = Field(default_factory=list)
+    alerts_available: bool | None = None
+    alerts_sampled: bool = False
+    agents_available: bool | None = None
+    incidents_available: bool | None = None
     """Deterministic metrics calculated from two 24h windows."""
     period_start:         str          # ISO 8601 — start of TODAY's window
     period_end:           str          # ISO 8601 — end of TODAY's window
@@ -196,4 +202,5 @@ class AgentCategoryOverrideRequest(BaseModel):
 
 
 class DigestGenerateRequest(BaseModel):
+    include_ai: bool = False
     force: bool = Field(False, description="If True, regenerates even if today's digest exists")

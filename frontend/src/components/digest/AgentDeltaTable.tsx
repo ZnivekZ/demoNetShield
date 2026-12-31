@@ -171,7 +171,9 @@ export const AgentDeltaTable: React.FC<Props> = ({ agent, period }) => {
         </thead>
         <tbody>
           {[
-            { kind: 'alerts', label: '🔔 Alertas', yesterday: agent.alerts_yesterday, today: agent.alerts_today },
+            { kind: 'alerts', label: period.alerts_sampled ? 'Alertas de la muestra' : 'Alertas',
+              yesterday: period.alerts_available === false ? null : agent.alerts_yesterday,
+              today: period.alerts_available === false ? 'Sin datos' : agent.alerts_today },
             { kind: 'cves', label: '🐛 CVE en inventario', yesterday: null,
               today: agent.current_cves_available ? agent.current_cves ?? 0 : 'Sin datos' },
             { kind: 'detected', label: '🔎 Detectados en esta ventana', yesterday: null,
@@ -188,7 +190,7 @@ export const AgentDeltaTable: React.FC<Props> = ({ agent, period }) => {
               </td>
               <td className="px-3.5 py-2.5 font-semibold text-surface-100">{row.today}</td>
               <td className="px-3.5 py-2.5">
-                {row.kind === 'alerts'
+                {row.kind === 'alerts' && period.alerts_available !== false && !period.alerts_sampled
                   ? <DeltaBadge val={alertDelta} expanded={detailsOpen} onClick={() => setDetailsOpen(open => !open)} controls={detailsId} />
                   : row.kind === 'cves' && agent.current_cves_available && (agent.current_cve_details?.length ?? 0) > 0
                     ? <button type="button" onClick={() => setCvesOpen(open => !open)} className="text-cyan-400 hover:underline" aria-expanded={cvesOpen}>Ver CVE</button>
@@ -258,7 +260,7 @@ export const AgentDeltaTable: React.FC<Props> = ({ agent, period }) => {
           {item.scanner_condition && <p className="text-surface-500 mt-1">Condición: {item.scanner_condition}</p>}
         </div>)}</div>
         {(agent.current_cve_details?.length ?? 0) > 8 && <p className="text-xs text-surface-500 mt-2">Se muestran 8 hallazgos. El inventario completo está en Wazuh → Vulnerabilidades.</p>}
-        {agent.new_since_previous && <p className="text-xs text-surface-400 mt-3">Desde el Digest anterior: {agent.new_since_previous.length} CVE ahora informados · {agent.no_longer_reported?.length ?? 0} ya no informados. Esto último no confirma una corrección.</p>}
+        {agent.new_since_previous && <p className="text-xs text-surface-400 mt-3">Desde el resumen anterior · {agent.new_since_previous.length} CVE ahora informados · {agent.no_longer_reported?.length ?? 0} ya no informados. Esto último no confirma una corrección.</p>}
       </div>}
       {detailsOpen && (
         <div id={detailsId} className="border-t border-indigo-400/20 bg-indigo-500/5 px-4 py-4">
@@ -271,7 +273,7 @@ export const AgentDeltaTable: React.FC<Props> = ({ agent, period }) => {
           </p>
           {agent.alert_details === undefined ? (
             <p className="text-xs text-surface-400 rounded-lg border border-surface-800 p-3">
-              Este Digest anterior no guardó el detalle de las reglas. Regeneralo para ver el desglose.
+              Este resumen anterior no guardó el detalle de las reglas. Regeneralo para ver el desglose.
             </p>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">

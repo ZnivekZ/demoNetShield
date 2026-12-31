@@ -4,6 +4,8 @@ Reports schemas - AI report generation and PDF export.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -43,7 +45,19 @@ class ReportExportRequest(BaseModel):
     metadata: dict = {}
 
 
+class ReportScope(BaseModel, extra="forbid"):
+    kind: Literal["agent", "finding", "inventory", "investigation", "digest", "trend"]
+    agent_id: str | None = Field(None, pattern=r"^[0-9]{1,32}$")
+    cve_id: str | None = Field(None, pattern=r"^CVE-[0-9]{4}-[0-9]{4,31}$")
+    run_id: int | None = Field(None, gt=0)
+    finding_id: int | None = Field(None, gt=0)
+    at: str | None = Field(None, max_length=40)
+    status: Literal["detected", "potential", "unknown", "unaffected"] | None = None
+    search: str | None = Field(None, max_length=200)
+
+
 class ReportPrepareRequest(BaseModel):
+    scope: ReportScope | None = None
     prompt: str = Field(min_length=3, max_length=4000)
     audience: str = Field(default="technical", pattern="^(technical|executive|operational)$")
     data_sources: list[str] = Field(min_length=1, max_length=24)
@@ -57,6 +71,7 @@ class ReportSelectionRequest(BaseModel):
 
 class ReportGeneratePreparedRequest(BaseModel):
     preparation_id: str
+    selected_rows: dict[str, list[int]] | None = None
 
 
 class MitrePrepareRequest(BaseModel):

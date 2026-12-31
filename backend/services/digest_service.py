@@ -7,7 +7,7 @@ Pipeline (called by router on POST /api/digest/generate):
   3. Compute deltas and classify agents by category
   4. Score risk with deterministic heuristics (no AI required)
   5. Join current Wazuh CVE findings to CISA KEV by exact CVE ID
-  6. Optionally enrich with Groq AI analysis (mock if no API key)
+  6. Freeze priorities and optionally request a brief executive summary
   7. Persist to SQLite and return DigestResponse
 
 Design decisions:
@@ -28,6 +28,8 @@ from typing import Any
 import structlog
 
 from config import get_settings
+from services.daily_summary import build_summary, read_cases
+from services.package_inventory import scan_time
 from services.cve_usage import classify_cve_usage, get_usage_contexts
 
 logger = structlog.get_logger(__name__)
@@ -422,7 +424,11 @@ class DigestService:
                 "risk_score":       risk_score,
                 "alerts_today":     delta.get("alerts_today", 0),
                 "critical_today":   delta.get("critical_today", 0),
-                "new_cves":         len(delta.get("new_cves_today", [])),
+                "new_cves":         delta.get("total_cves_today", len(delta.get("new_cves_today", []))),
+                "alerts_available": delta.get("alerts_available"),
+                "incomplete": any(delta.get(k) is False for k in (
+                    "alerts_available", "agents_available", "current_cves_available")) or
+                    (is_current and cisa.get("status") != "verified"),
                 "cisa_matches":     len(confirmed),
                 "ai_is_mock":       row.ai_is_mock,
                 "generated_at":     _stored_utc_iso(row.generated_at),
@@ -455,14 +461,19 @@ class DigestService:
             ))
         await db.commit()
 
-    async def generate(self, method: str = "manual", db = None, force: bool = False) -> dict:
+    async def generate(self, method: str = "manual", db = None, force: bool = False, include_ai: bool = False) -> dict:
         """
         Full digest generation pipeline.
         Returns a dict matching DigestResponse shape.
         """
         if self._is_mock():
             logger.info("digest_service_mock_mode")
-            mock = dict(_MOCK_DIGEST)
+            from copy import deepcopy
+            mock = deepcopy(_MOCK_DIGEST)
+            mock["delta"]["summary"] = build_summary(
+                mock["delta"], mock["agents_by_category"], None, mock["cisa_kev_matches"], {}, [],
+                datetime.fromisoformat(mock["generated_at"]))
+            mock["delta"]["summary"]["warnings"].insert(0, "Datos de demostración.")
             mock["generation_method"] = method
             return mock
 
@@ -491,12 +502,21 @@ class DigestService:
             self._fetch_cves_both_periods(today_start, today_end, yest_start, yest_end),
             self._fetch_agents_and_scans(),
             self._fetch_transient_incidents(today_start, today_end),
-            self._fetch_mitre_delta(today_start, today_end, yest_start, yest_end),
             self._check_detector_health(),
             return_exceptions=True,
         )
 
-        alerts_data, cves_data, agents_data, incidents, mitre_data, detector = results
+        alerts_data, cves_data, agents_data, incidents, detector = results
+        alerts_available = not isinstance(alerts_data, Exception)
+        agents_available = not isinstance(agents_data, Exception)
+        incidents_available = not isinstance(incidents, Exception)
+        gaps = []
+        if not alerts_available:
+            gaps.append("No se pudieron comparar las dos ventanas de alertas.")
+        if not agents_available:
+            gaps.append("No se pudo leer el listado de agentes de Wazuh.")
+        if not incidents_available:
+            gaps.append("No se pudo completar la ventana de desconexiones y reconexiones.")
 
         # Unpack with graceful fallback on exceptions
         if isinstance(alerts_data, Exception):
@@ -511,10 +531,8 @@ class DigestService:
         if isinstance(incidents, Exception):
             logger.warning("digest_incidents_failed", error=str(incidents))
             incidents = []
-        if isinstance(mitre_data, Exception):
-            mitre_data = {"today": set(), "top_tactic": None}
         if isinstance(detector, Exception):
-            detector = {"healthy": True, "last_scan": None}
+            detector = {"healthy": False, "last_scan": None}
 
         # ── 2. Calculate delta ────────────────────────────────────────────────
         alerts_today     = alerts_data.get("today", [])
@@ -522,12 +540,15 @@ class DigestService:
         cves_today       = cves_data.get("today", [])
         cves_yesterday   = cves_data.get("yesterday", [])
 
-        a_count    = len(alerts_today)
-        a_yest     = len(alerts_yesterday)
-        crit_today = sum(1 for a in alerts_today if a.get("rule", {}).get("level", 0) >= 12
-                         or a.get("rule_level", 0) >= 12)
-        crit_yest  = sum(1 for a in alerts_yesterday if a.get("rule", {}).get("level", 0) >= 12
-                         or a.get("rule_level", 0) >= 12)
+        mitre_data = self._mitre_delta(alerts_today, alerts_yesterday)
+        a_count = alerts_data.get("total", len(alerts_today))
+        a_yest = alerts_data.get("prior_total", len(alerts_yesterday))
+        crit_today = alerts_data.get("critical", 0)
+        crit_yest = alerts_data.get("prior_critical", 0)
+        if alerts_data.get("sampled"):
+            gaps.append("Los totales incluyen todas las alertas. El detalle por equipo y MITRE usa hasta 500 alertas de mayor nivel por período.")
+        if not detector.get("healthy"):
+            gaps.append("No se pudo confirmar el funcionamiento del detector de vulnerabilidades.")
 
         # Detection dates are first-observed timestamps, not current state
         # transitions. Never infer remediation from absence in a later window.
@@ -557,6 +578,11 @@ class DigestService:
         new_techniques   = list(techniques_today - techniques_yest)
 
         delta: dict[str, Any] = {
+            "coverage_gaps": gaps,
+            "agents_available": agents_available,
+            "alerts_available": alerts_available,
+            "alerts_sampled": bool(alerts_data.get("sampled")),
+            "incidents_available": incidents_available,
             "period_start":         today_start.isoformat(),
             "period_end":           today_end.isoformat(),
             "yesterday_start":      yest_start.isoformat(),
@@ -612,6 +638,20 @@ class DigestService:
         except Exception as e:
             logger.warning("digest_cisa_kev_failed", error=str(e))
 
+        if not cves_available:
+            gaps.append("El inventario de CVE no está disponible.")
+        if cisa_status != "verified":
+            gaps.append("No se pudo comprobar la explotación conocida en CISA KEV.")
+        elif not scan_time(cisa_updated) or datetime.now(timezone.utc) - scan_time(cisa_updated) > timedelta(hours=24):
+            gaps.append("El catálogo CISA KEV tiene más de 24 h o no tiene fecha verificable.")
+        if agents_available and not agents:
+            gaps.append("Wazuh no devolvió equipos para evaluar.")
+        if any(not s.get("last_syscheck") or not s.get("last_rootcheck") for s in scan_status) or len(scan_status) < len(agents):
+            gaps.append("Faltan fechas de escaneo de integridad o Rootcheck.")
+        agent_ids = {a.get("id") for a in agents}
+        if any(f.get("agent_id") not in agent_ids for f in (current_findings or [])):
+            gaps.append("Hay detecciones que no se pudieron asociar a un equipo del listado.")
+
         # ── 4. Risk score ─────────────────────────────────────────────────────
         risk_score, risk_level, risk_reasoning = _calculate_risk_score(
             delta, cisa_matches, scan_status
@@ -635,29 +675,51 @@ class DigestService:
             current_findings, checked_at, previous_agents,
         )
 
-        # ── 6. Build condensed AI payload ─────────────────────────────────────
-        ai_payload = self._build_ai_payload(
-            date_str, risk_score, risk_level, delta, cisa_matches,
-            cisa_status, cisa_total, len(cisa_possible), scan_status
-        )
+        cases = await read_cases(db) if db is not None else {}
+        # A missing roster must not discard known detections or imply current contact.
+        unmatched = {}
+        for item in current_findings or []:
+            aid = item.get("agent_id")
+            if not aid or aid in agent_ids or not item.get("cve_id"):
+                continue
+            agent = unmatched.setdefault(aid, {"agent_id": aid, "agent_name": item.get("agent_name"),
+                                               "current_cve_details": []})
+            agent["current_cve_details"].append({"cve_id": item["cve_id"], "package": item.get("package_name"),
+                                                 "severity": item.get("severity"), "detected_at": item.get("detected_at")})
+        summary = build_summary(delta, {**agents_by_category, "unmatched": list(unmatched.values())},
+                                previous, cisa_matches, cases, alerts_today)
+        delta["summary"] = summary
 
-        # ── 7. Groq analysis (or mock) ────────────────────────────────────────
-        ai_summary: str | None    = None
-        ai_model:   str | None    = None
-        ai_is_mock: bool          = True
-        ai_generated_at: str | None = None
-        try:
-            from services.groq_service import GroqService
-            groq = GroqService()
-            ai_summary, ai_model, ai_is_mock = await groq.analyze_digest(ai_payload)
-            ai_generated_at = datetime.now(timezone.utc).isoformat()
-        except Exception as e:
-            logger.warning("digest_groq_failed", error=str(e))
+        # Manual opt-in only. Do not send raw alerts, agent identifiers or the case history.
+        ai_summary, ai_model, ai_is_mock, ai_generated_at, ai_payload = None, None, True, None, None
+        delta["ai_requested"] = include_ai and method == "manual"
+        if delta["ai_requested"] and self._settings.groq_api_key:
+            ai_payload = {
+                "period_start": delta["period_start"], "period_end": delta["period_end"],
+                "alerts": a_count if alerts_available else None,
+                "critical": crit_today if alerts_available else None,
+                "inventory_at": checked_at, "cves_by_agent": delta["current_cves_total"] if cves_available else None,
+                "kev": len(cisa_matches) if cisa_status == "verified" else None,
+                "changes": {key: group["count"] for key, group in summary["groups"].items()},
+                "priorities": [{key: action[key] for key in ("kind", "severity", "kev", "cve_id")}
+                               for action in summary["actions"]],
+                "coverage": summary["warnings"],
+            }
+            try:
+                from services.groq_service import GroqService
+                text, ai_model, ai_is_mock = await asyncio.wait_for(GroqService().analyze_digest(ai_payload), 60)
+                if text and not ai_is_mock:
+                    ai_summary = " ".join(text.split()[:90])
+                    ai_generated_at = datetime.now(timezone.utc).isoformat()
+            except Exception as exc:
+                logger.warning("digest_groq_failed", error=type(exc).__name__)
 
         # ── 8. Persist to SQLite ──────────────────────────────────────────────
         digest_id = 0
+        generated_at = datetime.now(timezone.utc)
         if db:
             digest_id = await self._persist(
+                generated_at=generated_at,
                 db=db,
                 date_str=date_str,
                 risk_level=risk_level,
@@ -699,7 +761,7 @@ class DigestService:
             "ai_generated_at":       ai_generated_at,
             "detector_healthy":      detector.get("healthy", True),
             "detector_last_scan":    detector.get("last_scan"),
-            "generated_at":          datetime.now(timezone.utc).isoformat(),
+            "generated_at":          generated_at.isoformat(),
             "generation_method":     method,
         }
 
@@ -712,17 +774,14 @@ class DigestService:
     ) -> dict[str, Any]:
         from services.wazuh_indexer import get_indexer_client
         indexer = get_indexer_client()
-        if not indexer.is_configured():
-            return {"today": [], "yesterday": []}
-        today_alerts, yest_alerts = await asyncio.gather(
-            indexer.get_alerts_for_period(
-                today_start.isoformat(), today_end.isoformat()
-            ),
-            indexer.get_alerts_for_period(
-                yest_start.isoformat(), yest_end.isoformat()
-            ),
+        today, yesterday = await asyncio.gather(
+            indexer.get_digest_window(today_start.isoformat(), today_end.isoformat()),
+            indexer.get_digest_window(yest_start.isoformat(), yest_end.isoformat()),
         )
-        return {"today": today_alerts, "yesterday": yest_alerts}
+        return {"today": today["items"], "yesterday": yesterday["items"],
+                "total": today["total"], "prior_total": yesterday["total"],
+                "critical": today["critical"], "prior_critical": yesterday["critical"],
+                "sampled": today["truncated"] or yesterday["truncated"]}
 
     async def _fetch_cves_both_periods(
         self,
@@ -806,26 +865,13 @@ class DigestService:
         from services.wazuh_indexer import get_indexer_client
         indexer = get_indexer_client()
         if not indexer.is_configured():
-            return []
+            raise RuntimeError("Indexer no disponible")
         return await indexer.get_transient_incidents(
             today_start.isoformat(), today_end.isoformat()
         )
 
-    async def _fetch_mitre_delta(
-        self,
-        today_start: datetime, today_end: datetime,
-        yest_start: datetime,  yest_end: datetime,
-    ) -> dict[str, Any]:
-        from services.wazuh_indexer import get_indexer_client
-        indexer = get_indexer_client()
-        if not indexer.is_configured():
-            return {"today": set(), "yesterday": set(), "top_tactic": None}
-
-        today_alerts, yest_alerts = await asyncio.gather(
-            indexer.get_alerts_for_period(today_start.isoformat(), today_end.isoformat()),
-            indexer.get_alerts_for_period(yest_start.isoformat(), yest_end.isoformat()),
-        )
-
+    @staticmethod
+    def _mitre_delta(today_alerts, yest_alerts):
         def extract_techniques(alerts: list[dict]) -> set[str]:
             techs: set[str] = set()
             for a in alerts:
@@ -863,7 +909,7 @@ class DigestService:
                 for s in services_list
             )
         except Exception:
-            modulesd_ok = True  # Assume healthy if we can't check
+            modulesd_ok = False
 
         # Infer last scan from Indexer (most recent vulnerability doc)
         last_scan: str | None = None
@@ -1042,95 +1088,6 @@ class DigestService:
 
         return dict(result)
 
-    def _build_ai_payload(
-        self,
-        date_str: str,
-        risk_score: int,
-        risk_level: str,
-        delta: dict[str, Any],
-        cisa_matches: list[dict],
-        cisa_status: str,
-        cisa_total: int,
-        cisa_possible_count: int,
-        scan_status: list[dict],
-    ) -> dict[str, Any]:
-        """Build the condensed payload (~1200 tokens) to send to Groq."""
-        stale_agents = [
-            {"agent": s["agent_name"], "hours_ago": s.get("syscheck_hours_ago")}
-            for s in scan_status if s.get("is_stale")
-        ]
-        new_cves_summary = [
-            {
-                "cve": c.get("cve_id", ""),
-                "severity": c.get("severity", ""),
-                "package": c.get("package_name", ""),
-                "agents": [c.get("agent_name", "")],
-            }
-            for c in delta.get("new_cves_today", [])[:5]
-        ]
-        incidents_summary = [
-            {
-                "agent": i.get("agent_name", ""),
-                "event": (
-                    f"disconnected {i.get('disconnected_at', '')[:16]}, "
-                    f"reconnected {i.get('reconnected_at', '')[:16]}"
-                    if i.get("reconnected_at")
-                    else f"disconnected {i.get('disconnected_at', '')[:16]} — NOT RECOVERED"
-                ),
-            }
-            for i in delta.get("transient_incidents", [])
-        ]
-        return {
-            "date":    date_str,
-            "period":  (
-                f"{delta.get('period_start', '')[:16]} → "
-                f"{delta.get('period_end', '')[:16]} (UTC)"
-            ),
-            "risk_score":  risk_score,
-            "risk_level":  risk_level,
-            "alerts": {
-                "today":         delta.get("alerts_today", 0),
-                "yesterday":     delta.get("alerts_yesterday", 0),
-                "delta":         f"{delta.get('alerts_delta', 0):+d}",
-                "delta_percent": f"{delta.get('alerts_delta_percent', 0):+.1f}%",
-            },
-            "critical_alerts": {
-                "today":     delta.get("critical_today", 0),
-                "yesterday": delta.get("critical_yesterday", 0),
-                "delta":     delta.get("critical_delta", 0),
-            },
-            "detected_cves_in_window": new_cves_summary,
-            "cve_inventory": {
-                "available": delta.get("current_cves_available", False),
-                "checked_at": delta.get("current_cves_checked_at"),
-                "current_agent_cve_pairs": delta.get("current_cves_total") if delta.get("current_cves_available") else None,
-                "previous_agent_cve_pairs": delta.get("previous_cves_total"),
-                "detected_in_window": delta.get("total_cves_today") if delta.get("cves_period_available") else None,
-                "resolved_confirmed": 0,
-            },
-            "transient_incidents": incidents_summary,
-            "cisa_kev": {
-                "matches":       len(cisa_matches),
-                "total_checked": cisa_total,
-                "status":        cisa_status,
-                "possible_by_name": cisa_possible_count,
-                "details": [
-                    {"cve": m.get("cve_id"), "product": m.get("product"),
-                     "agents": m.get("matched_agents")}
-                    for m in cisa_matches[:3]
-                ],
-            },
-            "scan_freshness": {
-                "all_fresh":   not stale_agents,
-                "stale_agents": stale_agents,
-            },
-            "agents": {
-                "active":       delta.get("agents_active", 0),
-                "disconnected": delta.get("agents_disconnected", 0),
-            },
-            "top_mitre": delta.get("top_tactic"),
-        }
-
     async def _persist(
         self,
         db,
@@ -1148,10 +1105,11 @@ class DigestService:
         ai_summary: str | None,
         ai_model: str | None,
         ai_is_mock: bool,
-        ai_payload: dict,
+        ai_payload: dict | None,
         ai_generated_at: str | None,
         detector: dict,
         method: str,
+        generated_at: datetime | None = None,
     ) -> int:
         from sqlalchemy import select
         from models.daily_digest import DailyDigest
@@ -1162,7 +1120,7 @@ class DigestService:
         )
         row = result.scalar_one_or_none()
 
-        now_utc = datetime.now(timezone.utc)
+        now_utc = generated_at or datetime.now(timezone.utc)
         data = dict(
             date              = date_str,
             risk_level        = risk_level,
@@ -1181,7 +1139,7 @@ class DigestService:
             ai_summary        = ai_summary,
             ai_model_used     = ai_model,
             ai_is_mock        = ai_is_mock,
-            ai_payload_sent   = json.dumps(ai_payload, default=str),
+            ai_payload_sent   = json.dumps(ai_payload, default=str) if ai_payload else None,
             ai_generated_at   = ai_generated_at,
             detector_healthy  = detector.get("healthy", True),
             detector_last_scan = detector.get("last_scan"),

@@ -1,3 +1,4 @@
+import { ReportLink } from '../reports/ReportLink';
 /**
  * AgentDetailPanel.tsx — Drawer/slide-over that shows a single Wazuh agent in depth.
  *
@@ -9,7 +10,7 @@
  *   └─ Tab content (cards / tables) ────────────────────────────────────────┘
  */
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   X, Server, Cpu, Activity, ShieldCheck, FileWarning,
   Package, ChevronLeft, AlertCircle,
@@ -19,6 +20,7 @@ import {
   useWazuhAgentSyscheck,
   useWazuhAgentSyscollector,
 } from '../../hooks/useWazuh';
+import type { WazuhSyscollectorInfo } from '../../types';
 import { formatDateTime } from '../utils/time';
 
 type TabKey = 'info' | 'syscheck' | 'syscollector';
@@ -34,12 +36,15 @@ const statusBadge = (status: string) => {
 export function AgentDetailPage() {
   const { agentId: agentIdParam } = useParams<{ agentId: string }>();
   const agentId = agentIdParam ?? null;
+  const { state, search } = useLocation();
+  const digest = new URLSearchParams(search).get('digest');
+  const inventorySearch = state?.inventorySearch;
   const [tab, setTab] = useState<TabKey>('info');
 
-  const { data: detail, isLoading: detailLoading, isError: detailError } =
+  const { data: detail, dataUpdatedAt, isLoading: detailLoading, isError: detailError } =
     useWazuhAgentDetail(agentId);
   const { data: syscheck, isLoading: syscheckLoading } = useWazuhAgentSyscheck(agentId);
-  const { data: syscollector, isLoading: syscollectorLoading } = useWazuhAgentSyscollector(agentId);
+  const { data: syscollector, isLoading: syscollectorLoading } = useWazuhAgentSyscollector(tab === 'syscollector' ? agentId : null);
 
   if (!agentId) {
     return <Empty message="ID de agente no proporcionado" />;
@@ -47,9 +52,14 @@ export function AgentDetailPage() {
 
   return (
     <div data-refresh="wazuh-ext.agent" className="wazuh-page">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <Link to="/wazuh/agents" className="btn btn-ghost" style={{ padding: '0.35rem 0.6rem' }}>
-          <ChevronLeft size={14} /> Agentes
+      {digest && /^\d{4}-\d{2}-\d{2}$/.test(digest) && <p className="text-xs text-surface-400">
+        <Link className="text-cyan-300" to={`/digest?date=${digest}`}>← Volver al resumen del {digest}</Link>
+        {!!dataUpdatedAt && ` · Estado del equipo consultado el ${formatDateTime(new Date(dataUpdatedAt).toISOString())}`}
+      </p>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <Link to={typeof inventorySearch === 'string' ? `/wazuh/vulnerabilities?${inventorySearch}` : '/wazuh/agents'}
+          className="btn btn-ghost" style={{ padding: '0.35rem 0.6rem' }}>
+          <ChevronLeft size={14} /> {typeof inventorySearch === 'string' ? 'Volver a Vulnerabilidades' : 'Agentes'}
         </Link>
         <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: 'var(--color-surface-100)' }}>
           {detail?.name ?? `Agente ${agentId}`}
@@ -59,6 +69,11 @@ export function AgentDetailPage() {
             {detail.status.toUpperCase()}
           </span>
         )}
+        <ReportLink scope={{ kind: 'agent', agent_id: agentId,
+          at: dataUpdatedAt ? new Date(dataUpdatedAt).toISOString() : undefined }} />
+        <Link className="btn btn-ghost" to={`/ai-diagnosis?agent=${encodeURIComponent(agentId)}`}>
+          Abrir diagnóstico
+        </Link>
       </div>
 
       <div className="glass-card" style={{ padding: '1.25rem 1.5rem' }}>
@@ -155,33 +170,53 @@ export function AgentDetailPage() {
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
                 <Card icon={<Cpu size={14} />} label="CPU" value={syscollector.hardware?.cpu_name ?? '—'} sub={syscollector.hardware ? `${syscollector.hardware.cpu_cores} cores @ ${syscollector.hardware.cpu_mhz} MHz` : ''} />
-                <Card icon={<Server size={14} />} label="RAM" value={`${syscollector.hardware?.ram_total_mb ?? 0} MB`} sub={syscollector.hardware ? `${syscollector.hardware.ram_free_mb} MB libres` : ''} />
+                <Card icon={<Server size={14} />} label="RAM" value={syscollector.hardware ? `${syscollector.hardware.ram_total_mb} MB` : '—'} sub={syscollector.hardware ? `${syscollector.hardware.ram_free_mb} MB libres` : ''} />
                 <Card icon={<ShieldCheck size={14} />} label="OS" value={syscollector.os?.sysname ?? '—'} sub={`${syscollector.os?.version ?? ''} ${syscollector.os?.architecture ?? ''}`} />
-                <Card icon={<Package size={14} />} label="Paquetes" value={`${syscollector.packages_count ?? 0}`} sub="instalados" />
+                <Card icon={<Package size={14} />} label="Paquetes"
+                  value={syscollector.packages_status === 'unavailable' ? '—'
+                    : `${syscollector.packages_received} / ${syscollector.packages_expected ?? '?'}`}
+                  sub="recibidos / esperados" />
               </div>
-
-              {Array.isArray(syscollector.packages) && syscollector.packages.length > 0 && (
-                <>
-                  <h4 style={{ margin: '1rem 0 0.5rem', fontSize: '0.8rem', color: 'var(--color-surface-300)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Paquetes instalados (top {syscollector.packages.length})
-                  </h4>
-                  <div className="wazuh-table">
-                    {syscollector.packages.map((pkg, i) => (
-                      <div key={i} className="wazuh-table-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-                        <span className="mono" style={{ fontFamily: 'var(--font-mono)' }}>{pkg.name}</span>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--color-surface-400)' }}>{pkg.version}</span>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--color-surface-400)' }}>{pkg.vendor}</span>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
+              <PackageList key={agentId} inventory={syscollector} />
             </>
           )}
         </div>
       )}
     </div>
   );
+}
+
+function PackageList({ inventory }: { inventory: WazuhSyscollectorInfo }) {
+  const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(50);
+  const matches = (inventory.packages ?? []).filter(pkg =>
+    [pkg.name, pkg.version, pkg.vendor].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  const labels = {
+    current: 'Vigente', stale: 'Antiguo', unknown: 'Vigencia sin verificar',
+    partial: 'Incompleto', unavailable: 'No disponible',
+  };
+  return <section className="space-y-3 mt-4 text-sm">
+    <h4>Inventario de paquetes · <span className={inventory.packages_status === 'current' ? 'text-emerald-300' : 'text-amber-300'}>
+      {labels[inventory.packages_status]}
+    </span></h4>
+    <p className="text-xs text-surface-400">
+      Consulta · {formatDateTime(inventory.packages_checked_at)} · Escaneo · {inventory.packages_scanned_at
+        ? formatDateTime(inventory.packages_scanned_at) : 'Sin fecha'} · Vigencia máxima · {inventory.packages_max_age_seconds / 60} min
+    </p>
+    {inventory.packages_error && <p role="alert" className="text-amber-300">{inventory.packages_error}</p>}
+    {!!inventory.packages?.length && <>
+      <input type="search" className="input-sm w-full" placeholder="Buscar paquete, versión o proveedor"
+        aria-label="Buscar paquetes" value={search} onChange={e => { setSearch(e.target.value); setLimit(50); }} />
+      <p className="text-xs text-surface-400">{matches.length} coincidencias entre los paquetes recibidos</p>
+      <div className="wazuh-table">
+        {matches.slice(0, limit).map((pkg, i) =>
+          <div key={i} className="wazuh-table-row break-words" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>
+            <span className="font-mono">{pkg.name}</span><span>{pkg.version}</span><span>{pkg.vendor}</span>
+          </div>)}
+      </div>
+      {limit < matches.length && <button className="btn-secondary" onClick={() => setLimit(limit + 50)}>Mostrar más</button>}
+    </>}
+  </section>;
 }
 
 function InfoItem({ label, value }: { label: string; value: string }) {

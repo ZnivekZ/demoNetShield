@@ -1,8 +1,10 @@
+import { useAgentsList } from '../../hooks/useWazuhSummary';
+import { FindingsPanel } from './FindingsPanel';
 import { ActionIllustration } from '../common/ActionIllustration';
 import { runState } from '../common/actionStatus';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Bot, Clock3, ExternalLink, RefreshCw, Server, ShieldAlert } from 'lucide-react';
 import { aiDiagnosisApi } from '../../services/api';
 import type { AgentDiagnosis, DiagnosisStatus } from '../../types';
@@ -70,14 +72,21 @@ function compareAgentRuns(current: AgentDiagnosis[], previous: AgentDiagnosis[])
   return rows;
 }
 
-function AgentCard({ report }: { report: AgentDiagnosis }) {
+function AgentCard({ report, focusCve, runId }: { report: AgentDiagnosis; focusCve?: string; runId: number }) {
   const { snapshot: s } = report;
+  const client = useQueryClient();
+  const [portIndex, setPortIndex] = useState('');
+  const track = useMutation({
+    mutationFn: () => aiDiagnosisApi.trackPort(runId, report.agent_id, Number(portIndex)),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['diagnosis-findings'] }),
+  });
   const status = STATUS[report.status];
   const ports = s.ports.slice(0, 8);
   const uniqueCves = new Set(s.cves.map(item => item.cve_id)).size;
   const cveById = new Map<string, typeof s.cves[number]>();
   for (const item of s.cves) if (!cveById.has(item.cve_id)) cveById.set(item.cve_id, item);
-  const previewCves = [...cveById.values()].slice(0, 5);
+  const previewCves = [...cveById.values()].sort((a, b) =>
+    Number(b.cve_id === focusCve) - Number(a.cve_id === focusCve)).slice(0, 5);
   const severityByCve = new Map<string, string>();
   const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
   for (const cve of s.cves) {
@@ -126,6 +135,7 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
         Datos a verificar: {s.gaps.slice(0, 2).join(' · ')}{s.gaps.length > 2 ? ` · y ${s.gaps.length - 2} más` : ''}
       </p>}
 
+      {report.ai && <p className="text-xs font-medium text-indigo-300">Interpretación de la IA</p>}
       {report.ai?.assessment ? (
         <p className="text-sm text-surface-200 leading-relaxed">{report.ai.assessment}</p>
       ) : (
@@ -141,9 +151,9 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
         <p className="text-surface-300"><strong className="text-surface-100">A tener en cuenta:</strong> {report.ai?.interesting ||
           (s.gaps[0] || `Último contacto Wazuh: ${fmt(s.last_seen)}.`)}</p>
       </div>
-      {report.model && <p className="text-xs text-surface-500">Modelo: {report.model}{report.tokens_used ? ` · ${report.tokens_used.toLocaleString('es-AR')} tokens` : ''}</p>}
-
-      <details className="border-t border-surface-700/50 pt-3 group">
+      {focusCve && <p className="text-xs text-cyan-300">{focusCve} · {cveById.has(focusCve)
+        ? 'Presente en esta instantánea.' : 'Sin evidencia en esta instantánea. Esto no descarta la CVE.'}</p>}
+      <details open={focusCve ? true : undefined} className="border-t border-surface-700/50 pt-3 group">
         <summary className="text-sm text-cyan-400 font-medium cursor-pointer list-none flex items-center gap-2">
           Evidencia y acciones <span className="text-xs text-surface-500 group-open:rotate-180">⌄</span>
         </summary>
@@ -167,6 +177,19 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
               <summary className="text-xs text-cyan-400 cursor-pointer">Ver {s.ports.length - ports.length} puertos más</summary>
               <p className="text-surface-300 mt-1 break-words">{s.ports.slice(ports.length).map(portLabel).join(' · ')}</p>
             </details>}
+            {report.finding_summary && !!s.ports.length && <div className="mt-3 space-y-2">
+              <div className="flex items-center flex-wrap gap-2">
+                <select aria-label="Escucha para seguimiento" className="input-sm sm:max-w-sm max-w-full" value={portIndex}
+                  onChange={e => { setPortIndex(e.target.value); track.reset(); }} disabled={track.isPending}>
+                  <option value="">Seleccionar una escucha para revisar</option>
+                  {s.ports.map((port, i) => <option key={i} value={i}>{portLabel(port)}</option>)}
+                </select>
+                <button type="button" className="btn btn-ghost disabled:opacity-50" disabled={!portIndex || track.isPending}
+                  onClick={() => track.mutate()}>Seguir escucha</button>
+              </div>
+              {track.isSuccess && <p className="text-xs text-emerald-300" role="status">Escucha en seguimiento. Consultá los hallazgos del equipo para verificarla.</p>}
+              {track.isError && <p className="text-xs text-red-300" role="alert">No se pudo asociar la escucha. Comprobá la fecha del inventario.</p>}
+            </div>}
           </div>
           <div>
             <p className="font-medium text-surface-200">CVE presentes en inventario Wazuh</p>
@@ -181,7 +204,7 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
             {s.cves_available ? (
               s.cves.length ? <ul className="mt-2 space-y-1 text-surface-300">
                 {previewCves.map(v => <li key={v.cve_id}>
-                  <details className="rounded-lg border border-surface-800/70 bg-surface-900/30 px-3 py-2">
+                  <details open={v.cve_id === focusCve ? true : undefined} className="rounded-lg border border-surface-800/70 bg-surface-900/30 px-3 py-2">
                     <summary className="cursor-pointer text-xs">
                       <strong className="text-surface-200">{v.cve_id}</strong> · {severityLabel(v.severity)}{v.is_kev ? ' · CISA KEV' : ''}
                       {' · '}{v.package || 'paquete desconocido'} {v.version || ''}
@@ -201,7 +224,7 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
           </div>
           <div>
             <p className="font-medium text-surface-200">Alertas Wazuh de 24 h</p>
-            <p className="text-xs text-surface-500">{fmt(s.alerts_window.from)} → {fmt(s.alerts_window.to)} (Argentina)</p>
+            <p className="text-xs text-surface-500">{fmt(s.alerts_window?.from)} → {fmt(s.alerts_window?.to)} (Argentina)</p>
             {s.alerts ? <ul className="mt-1 space-y-1 text-surface-300">
               {s.alerts.top_rules.slice(0, 5).map(rule => <li key={rule.rule_id}>
                 Regla {rule.rule_id} · nivel {rule.level} · {rule.count} evento{rule.count === 1 ? '' : 's'} · {rule.description}
@@ -246,10 +269,6 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
           {report.ai?.uncertainties && report.ai.uncertainties.length > 0 && (
             <p className="text-xs text-surface-400">Límites: {report.ai.uncertainties.join(' · ')}</p>
           )}
-          {report.payload_prepared && <details className="border-t border-surface-700/50 pt-2">
-            <summary className="text-xs text-cyan-400 cursor-pointer">Ver datos preparados para Groq</summary>
-            <pre className="text-xs text-surface-300 whitespace-pre-wrap break-words mt-2 max-h-80 overflow-auto">{JSON.stringify(report.payload_prepared, null, 2)}</pre>
-          </details>}
         </div>
       </details>
     </article>
@@ -258,7 +277,20 @@ function AgentCard({ report }: { report: AgentDiagnosis }) {
 
 export default function AiDiagnosisPage() {
   const queryClient = useQueryClient();
-  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+  const [params, setParams] = useSearchParams();
+  const agents = useAgentsList();
+  const [openAgent, setOpenAgent] = useState<string | null>(null);
+  const { state } = useLocation();
+  const focusAgent = params.get('agent');
+  const focusCve = params.get('cve') ?? '';
+  const focused = !!focusAgent && /^CVE-\d{4}-\d{4,31}$/.test(focusCve);
+  const returnSearch = typeof state?.investigationSearch === 'string'
+    ? state.investigationSearch : `tab=investigate&id=${focusCve}`;
+  const digestDate = params.get('digest');
+  const linkedRun = Number(params.get('run'));
+  const linkedFinding = Number(params.get('finding'));
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(() =>
+    Number.isSafeInteger(linkedRun) && linkedRun > 0 ? linkedRun : null);
   const [baselineId, setBaselineId] = useState<number | null>(null);
   const latest = useQuery({ queryKey: ['ai-diagnosis-latest'], queryFn: aiDiagnosisApi.latest,
     refetchInterval: query => query.state.data?.data?.status === 'running' ? 2500 : false });
@@ -282,12 +314,17 @@ export default function AiDiagnosisPage() {
     }
   }, [currentId, currentStatus, queryClient]);
   const run = selectedRunId === null ? current : selected.data?.data;
-  const previousOptions = (history.data?.data || []).filter(item => run && item.id < run.id && item.status === 'completed');
+  const previousOptions = (history.data?.data || []).filter(item => run?.status === 'completed' && item.id < run.id && item.status === 'completed'
+    && item.target_agent_id === run.target_agent_id);
   const effectiveBaselineId = previousOptions.some(item => item.id === baselineId) ? baselineId : previousOptions[0]?.id ?? null;
   const baseline = useQuery({ queryKey: ['ai-diagnosis-run', effectiveBaselineId],
     queryFn: () => aiDiagnosisApi.byId(effectiveBaselineId!), enabled: effectiveBaselineId !== null });
-  const changes = run && baseline.data?.data ? compareAgentRuns(run.reports, baseline.data.data.reports) : [];
+  const inScope = (r: AgentDiagnosis) => !focusAgent || r.agent_id === focusAgent;
   const reports = [...(run?.reports || [])].sort((a, b) => STATUS[a.status].order - STATUS[b.status].order);
+  const visibleReports = reports.filter(inScope);
+  const active = visibleReports.find(r => r.agent_id === openAgent) ?? visibleReports[0];
+  const changes = baseline.data?.data ? compareAgentRuns(visibleReports, baseline.data.data.reports.filter(inScope)) : [];
+  const busy = start.isPending || currentStatus === 'running';
   const modelCounts = reports.reduce<Record<string, number>>((acc, report) => {
     if (report.model) acc[report.model] = (acc[report.model] || 0) + 1;
     return acc;
@@ -295,8 +332,8 @@ export default function AiDiagnosisPage() {
   const modelsUsed = Object.entries(modelCounts).map(([model, count]) =>
     `${model.split('/').pop()} (${count})`).join(' · ');
   const runTokens = reports.reduce((sum, report) => sum + (report.tokens_used || 0), 0);
-  const withoutAi = reports.filter(report => !report.ai).length;
-  const counts = reports.reduce<Record<DiagnosisStatus, number>>((acc, report) => {
+  const withoutAi = visibleReports.filter(report => !report.ai).length;
+  const counts = visibleReports.reduce<Record<DiagnosisStatus, number>>((acc, report) => {
     acc[report.status] += 1; return acc;
   }, { attention_high: 0, review: 0, unassessed: 0, no_indications: 0 });
 
@@ -305,30 +342,50 @@ export default function AiDiagnosisPage() {
       <div>
         <div className="flex items-center gap-2 mb-1">
           <Bot className="w-5 h-5 text-cyan-400" />
-          <h1 className="text-2xl font-bold text-surface-100">Diagnóstico IA</h1>
+          <h1 className="text-2xl font-bold text-surface-100">Diagnóstico de equipos</h1>
         </div>
-        <p className="text-sm text-surface-400">Estado técnico de tus agentes Wazuh, con contexto de red solo cuando aporta evidencia.</p>
+        <p className="text-sm text-surface-400">Seleccioná un equipo o toda la flota. La consulta empieza al pulsar el botón.</p>
       </div>
-      <button type="button" onClick={() => start.mutate()} disabled={start.isPending || current?.status === 'running'}
-        className="flex items-center gap-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white px-4 py-2 text-sm font-medium">
-        <RefreshCw className={`w-4 h-4 ${current?.status === 'running' ? 'animate-spin' : ''}`} />
-        {current?.status === 'running' ? 'Consultando estados…' : 'Consultar estados'}
-      </button>
+      <div className="flex flex-wrap gap-2 items-center max-w-full min-w-0">
+        <select aria-label="Alcance del diagnóstico" className="input-sm max-w-full sm:max-w-xs" value={focusAgent ?? ''}
+          onChange={e => {
+            setParams(e.target.value ? { agent: e.target.value } : {}, { replace: true, state });
+            setOpenAgent(null);
+          }}>
+          <option value="">Todos los equipos</option>
+          {focusAgent && !agents.data?.some(a => a.id === focusAgent) &&
+            <option value={focusAgent}>Equipo {focusAgent}</option>}
+          {agents.data?.map(a => <option key={a.id} value={a.id}>{a.name} · {a.id}</option>)}
+        </select>
+        <button type="button" onClick={() => start.mutate(focusAgent || null)} disabled={busy}
+          className="flex items-center gap-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white px-4 py-2 text-sm font-medium">
+          <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
+          {busy ? 'Consultando…' : focusAgent ? 'Diagnosticar equipo' : 'Diagnosticar todos'}
+        </button>
+      </div>
     </div>
-
+    {agents.isError && <p className="text-amber-300 text-sm">No se pudo actualizar la lista de equipos.</p>}
+    {digestDate && /^\d{4}-\d{2}-\d{2}$/.test(digestDate) && <div className="glass-card p-4 text-sm space-y-1">
+      <Link className="text-cyan-300" to={`/digest?date=${digestDate}`}>← Volver al resumen del {digestDate}</Link>
+      <p className="text-surface-300">Resumen generado el {fmt(params.get('generated'))} · Consulta del equipo del {fmt(run?.started_at)}.</p>
+      <p className="text-xs text-surface-400">El seguimiento y las verificaciones del caso pueden incluir cambios posteriores al resumen.</p>
+    </div>}
+    {focused && <Link className="block text-cyan-300 text-sm" to={`/wazuh/vulnerabilities?${returnSearch}`}>← Volver a la investigación de {focusCve}</Link>}
     <ActionIllustration action="diagnosis" state={runState(start, latest, selectedRunId !== null ? selected : undefined)} />
     {start.isError && <div role="alert" className="text-sm text-red-300">No se pudo iniciar la consulta: {(start.error as Error).message}</div>}
     {latest.isError && <div role="alert" className="text-sm text-red-300">No se pudo leer el diagnóstico: {(latest.error as Error).message}</div>}
     {selected.isError && <div role="alert" className="text-sm text-red-300">No se pudo leer la consulta anterior: {(selected.error as Error).message}</div>}
 
-    {(history.data?.data?.length || 0) > 1 && <div className="flex items-center gap-2 text-sm">
+    {(history.data?.data?.length || 0) > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
       <label htmlFor="diagnosis-run-history" className="text-surface-400">Consulta guardada</label>
       <select id="diagnosis-run-history" value={selectedRunId ?? ''}
         onChange={event => setSelectedRunId(event.target.value ? Number(event.target.value) : null)}
-        className="bg-surface-900 text-surface-200 border border-surface-700 rounded-lg px-3 py-1.5">
-        <option value="">Última consulta</option>
+        className="max-w-full bg-surface-900 text-surface-200 border border-surface-700 rounded-lg px-3 py-1.5">
+        <option value="">Última consulta · {current?.target_agent_id ? `Equipo ${current.target_agent_id}` : 'General'}</option>
+        {selectedRunId && !history.data?.data?.some(item => item.id === selectedRunId)
+          && <option value={selectedRunId}>Consulta #{selectedRunId}</option>}
         {history.data?.data?.filter(item => item.id !== current?.id).map(item => <option key={item.id} value={item.id}>
-          {fmt(item.started_at)} · {item.processed_agents}/{item.total_agents} agentes · {RUN_STATUS[item.status]}
+          {fmt(item.started_at)} · {item.target_agent_id ? `Equipo ${item.target_agent_id}` : 'General'} · {item.processed_agents}/{item.total_agents} agentes · {RUN_STATUS[item.status]}
         </option>)}
       </select>
     </div>}
@@ -336,19 +393,62 @@ export default function AiDiagnosisPage() {
     <div className="glass-card p-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <span className="flex items-center gap-1.5 text-surface-300"><Clock3 className="w-4 h-4" />{run ? `Consulta: ${fmt(run.started_at)}` : 'Todavía no hay consultas'}</span>
-        {run && <span className="text-surface-300">{run.processed_agents}/{run.total_agents || '…'} agentes procesados</span>}
-        {run && <span className="text-red-300">{counts.attention_high} atención alta</span>}
-        {run && <span className="text-amber-300">{counts.review} revisar</span>}
-        {run && <span className="text-surface-400">{counts.unassessed} con datos insuficientes</span>}
-        {run && <span className="text-emerald-300">{counts.no_indications} sin indicios</span>}
+        {run && <span className="text-surface-300">{run.target_agent_id ? `Equipo ${run.target_agent_id}` : 'General'} · {run.processed_agents}/{run.total_agents || '…'} agentes procesados</span>}
+        {!!visibleReports.length && <span className="text-red-300">{counts.attention_high} atención alta</span>}
+        {!!visibleReports.length && <span className="text-amber-300">{counts.review} revisar</span>}
+        {!!visibleReports.length && <span className="text-surface-400">{counts.unassessed} con datos insuficientes</span>}
+        {!!visibleReports.length && <span className="text-emerald-300">{counts.no_indications} sin indicios</span>}
         {run && withoutAi > 0 && <span className="text-amber-300">{withoutAi} sin interpretación IA</span>}
       </div>
       {run?.status === 'failed' && <span className="text-red-300">Consulta interrumpida: {run.error || 'error no especificado'}</span>}
     </div>
 
-    {run && previousOptions.length > 0 && <section className="glass-card p-4 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold text-surface-100">Cambios desde otra consulta</h2>
+    {run?.status === 'running' && <p role="status" className="text-sm text-cyan-300">Recopilando evidencia. Los resultados aparecen a medida que se completan.</p>}
+    {run?.status === 'completed' && !active && <p className="text-sm text-amber-300">
+      {focusAgent ? `El equipo ${focusAgent} no figura en esta consulta. Elegí otra consulta o pulsá «Diagnosticar equipo».` : 'No se encontraron equipos para evaluar.'}
+    </p>}
+    {!run && !latest.isLoading && !latest.isError && !selected.isLoading && <p className="glass-card p-6 text-surface-400 text-sm">
+      Iniciá un diagnóstico para guardar la primera instantánea.
+    </p>}
+    {run && active && <section className="space-y-3">
+      <h2 className="text-lg font-semibold text-surface-100">Equipos por prioridad</h2>
+      <div className="glass-card overflow-x-auto">
+        <table className="block md:table w-full text-left text-sm text-surface-300">
+          <thead className="hidden md:table-header-group text-xs text-surface-400"><tr>
+            {['Equipo', 'Estado', 'Motivo principal', 'Vigencia al consultar', 'Próxima acción'].map(h => <th key={h} className="px-4 py-3">{h}</th>)}
+          </tr></thead>
+          <tbody className="block md:table-row-group">{visibleReports.map(r => {
+            const s = r.snapshot;
+            return <tr key={r.agent_id} className={`block px-4 py-3 md:p-0 md:table-row border-t border-surface-700/50 ${active === r ? 'bg-cyan-500/10' : ''}`}>
+              <td className="inline-block mr-2 md:mr-0 md:table-cell md:px-4 md:py-3"><button className="text-left text-cyan-300 hover:underline"
+                aria-pressed={active === r} onClick={() => setOpenAgent(r.agent_id)}>{r.name} · {r.agent_id}</button></td>
+              <td className="inline-block md:table-cell md:px-4 md:py-3"><span className={`inline-block px-2 py-1 border text-xs rounded ${STATUS[r.status].className}`}>{STATUS[r.status].label}</span></td>
+              <td className="block mt-2 md:table-cell md:px-4 md:py-3"><span className="md:hidden text-surface-400">Motivo · </span>
+                {r.finding_summary?.reason || s.gaps[0] || s.cves[0]?.cve_id || STATUS[r.status].label}</td>
+              <td className="block mt-2 md:table-cell md:px-4 md:py-3 text-xs">{s.gaps.length ? 'Cobertura parcial' : 'Sin faltantes registrados'}<br />Contacto · {fmt(s.last_seen)}</td>
+              <td className="block mt-2 md:table-cell md:px-4 md:py-3"><span className="md:hidden text-surface-400">Próxima acción · </span>
+                {r.finding_summary?.next ?? 'Revisar la instantánea original.'}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
+      <p className="text-xs text-surface-400">Seleccioná el nombre para ver el detalle. «Sin indicios» se limita a los datos disponibles. MikroTik requiere una IP única y reciente.</p>
+      <h2 className="text-lg font-semibold text-surface-100">{active.name} · {active.agent_id}</h2>
+      {focused && !active.snapshot.cves.some(v => v.cve_id === focusCve) &&
+        <p className="text-sm text-amber-300">La instantánea no informa {focusCve}. Esto no descarta la CVE.</p>}
+      {active.finding_summary && <FindingsPanel key={`${run.id}-${active.agent_id}-${focusCve}`} runId={run.id}
+        focusFinding={run.id === linkedRun && linkedFinding > 0 ? linkedFinding : undefined}
+        agentId={active.agent_id} focusCve={focused ? focusCve : undefined}
+        openRun={id => { setOpenAgent(active.agent_id); setSelectedRunId(id === currentId ? null : id); }} />}
+      <details key={`snapshot-${run.id}-${active.agent_id}`} open={!active.finding_summary || undefined}>
+        <summary className="cursor-pointer text-sm text-cyan-300 mb-2">Instantánea original y análisis del equipo</summary>
+        <AgentCard report={active} runId={run.id} focusCve={focused ? focusCve : undefined} />
+      </details>
+    </section>}
+
+    {run && active && previousOptions.length > 0 && <details className="glass-card p-4 text-sm">
+      <summary className="cursor-pointer font-semibold text-surface-100">Cambios desde otra consulta del mismo alcance</summary>
+      <div className="mt-3">
         <label className="flex items-center gap-2 text-xs text-surface-400">Comparar con
           <select value={effectiveBaselineId ?? ''} onChange={event => setBaselineId(Number(event.target.value))}
             className="bg-surface-900 border border-surface-700 rounded px-2 py-1 text-surface-200">
@@ -357,7 +457,7 @@ export default function AiDiagnosisPage() {
         </label>
       </div>
       <p className="text-xs text-surface-500 mt-1">“Ya no informado” no confirma corrección. Las ventanas de alertas pueden solaparse.</p>
-      {baseline.isLoading ? <p className="text-surface-400 mt-3">Cargando comparación…</p>
+      {baseline.isError ? <p role="alert">No se pudo cargar la comparación.</p> : baseline.isLoading ? <p className="text-surface-400 mt-3">Cargando comparación…</p>
         : changes.length ? <div className="grid gap-2 mt-3 md:grid-cols-2">
           {changes.slice(0, 8).map(row => <div key={row.name} className="rounded-lg bg-surface-900/40 p-3">
             <strong className="text-surface-200">{row.name}</strong>
@@ -365,9 +465,10 @@ export default function AiDiagnosisPage() {
           </div>)}
           {changes.length > 8 && <p className="text-xs text-surface-500">Y {changes.length - 8} agentes más con cambios.</p>}
         </div> : <p className="text-surface-400 mt-3">Sin cambios observados entre las instantáneas disponibles.</p>}
-    </section>}
+    </details>}
 
-    <div className="glass-card p-4 text-sm">
+    <details className="glass-card p-4 text-sm">
+      <summary className="cursor-pointer font-semibold text-surface-100 mb-2">Información técnica · modelos, consumo y datos preparados</summary>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2"><ShieldAlert className="w-4 h-4 text-indigo-400" />
           <span className="font-medium text-surface-200">Groq</span>
@@ -385,19 +486,10 @@ export default function AiDiagnosisPage() {
         </span>)}
       </div>}
       <p className="text-xs text-surface-500 mt-1">Estimación local: puede diferir si hubo consumo antes de activar el registro o desde otra aplicación o clave. Ajustá los límites según Groq Console.</p>
-    </div>
-
-    {run?.status === 'running' && <p role="status" className="text-sm text-cyan-300">Recopilando y analizando agentes. Los resultados aparecen a medida que se completan.</p>}
-    {run?.status === 'completed' && run.total_agents === 0 && <p className="text-sm text-surface-400">No se encontraron agentes para evaluar.</p>}
-    {!run && !latest.isLoading && !latest.isError && <div className="glass-card p-6 text-surface-400 text-sm">
-      Pulsá «Consultar estados» para guardar una instantánea y generar el diagnóstico.
-    </div>}
-    {reports.length > 0 && <div>
-      <h2 className="text-lg font-semibold text-surface-100 mb-1">Agentes</h2>
-      <p className="text-xs text-surface-500 mb-3">Ordenados por prioridad. «Sin indicios» se limita a los datos disponibles. MikroTik solo aparece con una IP única y reciente; su ausencia no implica ausencia de tráfico.</p>
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {reports.map(report => <AgentCard key={report.agent_id} report={report} />)}
-      </div>
-    </div>}
+      {active?.payload_prepared && <>
+        <p className="text-xs text-surface-400 mt-3">Datos preparados para Groq · {active.name} · {active.model ?? 'Sin modelo'} · {active.tokens_used ?? 0} tokens</p>
+        <pre className="text-xs text-surface-300 whitespace-pre-wrap break-words mt-2 max-h-80 overflow-auto">{JSON.stringify(active.payload_prepared, null, 2)}</pre>
+      </>}
+    </details>
   </div>;
 }

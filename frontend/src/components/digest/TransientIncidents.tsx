@@ -6,16 +6,10 @@
 import React from 'react';
 import { CheckCircle2, Zap } from 'lucide-react';
 
-interface Incident {
-  agent: string;
-  type: string;
-  disconnected_at?: string;
-  reconnected_at?: string;
-  duration_seconds?: number;
-}
+import type { TransientIncident } from '../../types';
 
 interface Props {
-  incidents: Incident[];
+  incidents: TransientIncident[];
 }
 
 function formatDuration(seconds: number): string {
@@ -29,7 +23,7 @@ function formatDuration(seconds: number): string {
 }
 
 function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit' });
 }
 
 export const TransientIncidents: React.FC<Props> = ({ incidents }) => {
@@ -43,7 +37,7 @@ export const TransientIncidents: React.FC<Props> = ({ incidents }) => {
         <div>
           <p className="text-sm font-semibold text-success">Sin incidentes transitorios</p>
           <p className="text-xs text-surface-500 mt-0.5">
-            Ningún agente tuvo desconexiones en las últimas 24h
+            Wazuh no informó desconexiones en el período consultado.
           </p>
         </div>
       </div>
@@ -102,8 +96,8 @@ export const TransientIncidents: React.FC<Props> = ({ incidents }) => {
               }}
             >
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <span className="text-sm font-semibold text-orange-300">{inc.agent}</span>
-                {inc.duration_seconds !== undefined && (
+                <span className="text-sm font-semibold text-orange-300">{inc.agent_name || inc.agent_id}</span>
+                {inc.duration_seconds != null && (
                   <span
                     className="text-xs font-semibold rounded px-2 py-0.5"
                     style={{
@@ -121,6 +115,7 @@ export const TransientIncidents: React.FC<Props> = ({ incidents }) => {
                     🔴 Desconectado: <strong className="text-surface-200">{formatTime(inc.disconnected_at)}</strong>
                   </span>
                 )}
+                {!inc.reconnected_at && <span className="text-xs text-amber-300">Sin reconexión registrada en el período</span>}
                 {inc.reconnected_at && (
                   <span className="text-xs text-surface-400">
                     🟢 Reconectado: <strong className="text-surface-200">{formatTime(inc.reconnected_at)}</strong>

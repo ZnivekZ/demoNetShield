@@ -119,7 +119,7 @@ export default function MitreReportPanel({ onEdit }: { onEdit?: (markdown: strin
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-surface-500">{run?.format === 'executive' ? 'Informe ejecutivo' : 'Informe técnico'} · {fmt(report.period_start)} → {fmt(report.period_end)} · generado {fmt(run?.started_at)}</p>
         <div className="flex gap-2">
-        {onEdit && <button type="button" onClick={() => onEdit(report.markdown, `Informe MITRE ${fmt(run?.started_at)}`, run?.format === 'executive' ? 'executive' : 'technical')} className="btn btn-primary">Editar copia y exportar PDF</button>}
+        {onEdit && <button type="button" onClick={() => onEdit(report.markdown!, `Informe MITRE ${fmt(run?.started_at)}`, run?.format === 'executive' ? 'executive' : 'technical')} className="btn btn-primary">Editar copia y exportar PDF</button>}
         <button type="button" onClick={download} className="flex items-center gap-1.5 rounded-lg border border-surface-700 px-3 py-1.5 text-xs text-cyan-300 hover:bg-surface-800">
           <Download className="w-3.5 h-3.5" /> Descargar Markdown
         </button>

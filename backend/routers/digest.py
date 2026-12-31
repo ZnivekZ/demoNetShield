@@ -195,7 +195,7 @@ async def generate_digest(
     - Queries Wazuh (or mock data if MOCK_ALL=true)
     - Calculates 24h delta
     - Runs CISA KEV cross-reference
-    - Calls Groq (or mock if no API key)
+    - Requests a brief executive summary only on explicit opt-in
     - Persists result to SQLite
     - Returns the complete DigestResponse
 
@@ -206,7 +206,7 @@ async def generate_digest(
     try:
         svc    = get_digest_service()
         logger.info("digest_generate_requested", force=force)
-        result = await svc.generate(method="manual", db=db, force=force)
+        result = await svc.generate(method="manual", db=db, force=force, include_ai=bool(body and body.include_ai))
         return APIResponse.ok(result)
     except Exception as e:
         logger.error("digest_generate_failed", error=str(e))

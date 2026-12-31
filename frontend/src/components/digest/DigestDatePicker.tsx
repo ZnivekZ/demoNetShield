@@ -26,16 +26,14 @@ const RISK_EMOJI: Record<string, string> = {
 
 function formatDate(dateStr: string): string {
   return new Date(dateStr + 'T12:00:00').toLocaleDateString('es-AR', {
-    weekday: 'short', day: '2-digit', month: 'short',
+    weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
   });
 }
 
 export const DigestDatePicker: React.FC<Props> = ({
   history = [], selectedDate, onSelectDate, isLoading,
 }) => {
-  const safeHistory = Array.isArray(history)
-    ? history
-    : (Array.isArray((history as any)?.data) ? (history as any).data : []);
+  const safeHistory = Array.isArray(history) ? history : [];
 
   return (
     <div className="glass-card overflow-hidden" style={{ minWidth: 210 }}>
@@ -76,7 +74,7 @@ export const DigestDatePicker: React.FC<Props> = ({
         )}
         {safeHistory.map(item => {
           const isSelected = selectedDate === item.date;
-          const color = RISK_COLORS[item.risk_level] ?? '#64748b';
+          const color = item.incomplete ? '#64748b' : RISK_COLORS[item.risk_level] ?? '#64748b';
           return (
             <button
               key={item.date}
@@ -104,11 +102,11 @@ export const DigestDatePicker: React.FC<Props> = ({
                       fontWeight: isSelected ? 700 : 400,
                     }}
                   >
-                    {RISK_EMOJI[item.risk_level]} {formatDate(item.date)}
+                    {item.incomplete ? '⚠' : RISK_EMOJI[item.risk_level]} {formatDate(item.date)}
                   </p>
                   {item.alerts_today !== undefined && (
                     <p className="text-[10px] text-surface-500 mt-0.5">
-                      {item.alerts_today} alertas · score {item.risk_score}
+                      {item.incomplete ? 'Cobertura parcial' : `${item.alerts_today} alertas · Riesgo ${item.risk_score}/100`}
                     </p>
                   )}
                 </div>

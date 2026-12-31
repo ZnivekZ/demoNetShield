@@ -110,6 +110,12 @@ docs/*
 
 # Solo se versionan el README principal, el prompt y las fuentes de evaluación de FiBot.
 *.md
+/FASE_1_INVENTARIO_WAZUH.md
+/FASE_2_INVESTIGADOR_CVE.md
+/FASE_3_DIAGNOSTICO_EQUIPOS.md
+/FASE_4_VERIFICACION_CORRECCIONES.md
+/FASE_5_RESUMEN_DIARIO.md
+/FASE_6_CENTRO_INFORMES.md
 !/README.md
 !/backend/prompts/fibot_normalize.md
 !/corpus/wazuh/evaluation/*.md

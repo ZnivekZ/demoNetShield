@@ -142,7 +142,7 @@ async def generate_report(
         preparation = await db.get(PreparedReport, request.preparation_id)
         if not preparation:
             raise HTTPException(404, "Preparación no encontrada")
-        result = await generate_prepared(preparation)
+        result = await generate_prepared(preparation, request.selected_rows)
         prepared_request = json.loads(preparation.request_json)
 
         # Auto-save to saved_reports

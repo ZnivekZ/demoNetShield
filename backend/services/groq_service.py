@@ -34,32 +34,14 @@ FALLBACK_MODELS = [
     "openai/gpt-oss-20b",
 ]
 
-SYSTEM_PROMPT = """Eres un analista SOC senior. Tu tarea es analizar el delta de seguridad \
-de las últimas 24 horas de una infraestructura de red.
+SYSTEM_PROMPT = """Escribí un resumen ejecutivo en español en un párrafo de hasta 80 palabras, sin Markdown.
+Usá solo los datos proporcionados. Distinguí las alertas del período del inventario al generar.
+Destacá el riesgo prioritario y los límites de cobertura. Los valores nulos son desconocidos.
+Solo changes.verified acredita correcciones. La pérdida de señal nunca demuestra una mejora.
+CISA KEV informa explotación conocida en el mundo, no un incidente local.
+No inventes acciones ni equipos y no incluyas comandos ni enlaces."""
 
-Genera un resumen ejecutivo EN ESPAÑOL con exactamente estas secciones:
-1. **Evaluación de riesgo** — justifica brevemente el nivel del semáforo.
-2. **Hallazgos principales** — los 3 eventos más relevantes del período.
-3. **Acciones recomendadas** — máximo 5 acciones priorizadas (🔴🟠🟡🟢).
 
-Reglas:
-- Máximo 300 palabras en total.
-- No inventes datos que no estén en el payload.
-- CISA KEV matches son solo CVEs detectados por Wazuh y cruzados por ID exacto.
-  Si cisa_kev.status no es "verified", indicar que no se pudo verificar;
-  nunca describirlo como inventario limpio.
-- Las coincidencias cisa_kev.possible_by_name no son vulnerabilidades confirmadas.
-- Si hay CISA KEV matches confirmados, marcarlo como URGENTE al inicio.
-- cve_inventory.current_agent_cve_pairs es el inventario vigente al generar el Digest;
-  detected_cves_in_window son detecciones en la ventana. Cero detecciones
-  no significa cero CVE vigentes. Si available es false, declarar falta de datos.
-- No llames resuelto a un CVE o alerta por no reaparecer en otra ventana.
-- Si un documento Wazuh no trae status, eso no significa Solved.
-- Usa markdown básico (negrita, listas) para legibilidad.
-- Termina con una línea: "*Análisis generado automáticamente — verificar contra datos fuente.*"
-"""
-
-# ── Mock response ─────────────────────────────────────────────────────────────
 _MOCK_SUMMARY_TEMPLATE = """## 🟠 Resumen de Seguridad — {date}
 
 **Nivel de riesgo: {level_upper}** — {risk_reasoning}
